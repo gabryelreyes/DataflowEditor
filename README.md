@@ -81,6 +81,19 @@ is a static site on unprivileged nginx. It serves plain HTTP and is meant to
 sit behind a reverse proxy; `/healthz` answers `ok`. There is no backend and no
 authentication.
 
+### GitHub Pages
+
+The build uses relative asset paths, so it also runs under a sub-path such as
+`https://<user>.github.io/<repo>/`. `.github/workflows/pages.yml` runs the
+checks and the build in the same image as above and publishes the result on
+every push to `main`.
+
+One-time setup in the GitHub repository: **Settings → Pages → Source: GitHub
+Actions**.
+
+The published site is public. Diagrams are not: they stay in the browser and in
+the files you open and save.
+
 ### Changing dependencies
 
 `node_modules` lives in a named volume, so install through the container and
