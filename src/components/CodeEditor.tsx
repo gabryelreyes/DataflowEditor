@@ -1,4 +1,5 @@
 import {
+  acceptCompletion,
   autocompletion,
   insertCompletionText,
   pickedCompletion,
@@ -8,6 +9,7 @@ import {
   type CompletionContext,
   type CompletionResult,
 } from '@codemirror/autocomplete'
+import { indentWithTab } from '@codemirror/commands'
 import { yaml } from '@codemirror/lang-yaml'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { lintGutter, setDiagnostics, type Diagnostic as EditorDiagnostic } from '@codemirror/lint'
@@ -143,6 +145,11 @@ export function CodeEditor({ value, onChange, onFormat, diagnostics, graph, ref 
               return true
             },
           },
+          // Tab picks the highlighted suggestion while the list is open, and
+          // otherwise indents; Shift+Tab outdents. Keyboard users can still
+          // leave the editor: Escape, then Tab, moves the focus on.
+          { key: 'Tab', run: acceptCompletion },
+          indentWithTab,
         ]),
         basicSetup,
         yaml(),

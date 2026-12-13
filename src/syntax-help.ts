@@ -83,6 +83,9 @@ layout:
       'Suggestions appear while you type: section and key names, known types, and after `type:` under `requires` the nodes that produce that type.',
     ],
     keys: [
+      ['Tab', 'Indent the line or selection; pick a suggestion'],
+      ['Shift+Tab', 'Outdent'],
+      ['Esc, then Tab', 'Move the focus out of the editor'],
       ['Ctrl+Space', 'Show suggestions'],
       ['Shift+Alt+F', 'Format the spec'],
       ['Ctrl+S', 'Save to a file'],

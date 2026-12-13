@@ -265,7 +265,7 @@ button {
 
 /* A fixed height, so switching between topics does not resize the editor above. */
 .problems--syntax {
-  height: 330px;
+  height: 380px;
   max-height: 48vh;
 }
 
@@ -312,12 +312,12 @@ button {
 }
 
 .help__tab {
-  padding: 3px 9px;
+  padding: 3px 7px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: none;
   color: var(--text-muted);
-  font-size: 11.5px;
+  font-size: 11px;
   cursor: pointer;
 }
 
