@@ -8,12 +8,14 @@ import { clearLayout, clearSource, setSource, writeLayout } from './core/edit'
 import { formatSpec } from './core/format'
 import type { WireRef, XY } from './core/model'
 import type { Diagnostic } from './core/parse'
+import { exportImage, type ImageFormat } from './export/export'
 import { GraphContext, type GraphContextValue } from './graph-context'
 import { useDocument } from './useDocument'
 
 export function App() {
   const flow = useReactFlow()
-  const { state, dirty, notice, dismissNotice, setText, edit, newDocument, open, save } = useDocument()
+  const { state, dirty, notice, showNotice, dismissNotice, setText, edit, newDocument, open, save } =
+    useDocument()
   const [focusType, setFocusType] = useState<string | null>(null)
   const [showText, setShowText] = useState(true)
   const editor = useRef<CodeEditorHandle>(null)
@@ -45,6 +47,18 @@ export function App() {
     },
     [flow],
   )
+
+  const exportAs = useCallback(
+    (format: ImageFormat) => {
+      const canvas = document.querySelector<HTMLElement>('.react-flow.canvas')
+      if (!canvas) return
+      exportImage(format, canvas, flow, state.graph, state.fileName).catch((error: unknown) =>
+        showNotice(`Could not export the image: ${error instanceof Error ? error.message : String(error)}`),
+      )
+    },
+    [flow, state.graph, state.fileName, showNotice],
+  )
+  const nothingToExport = state.graph.nodes.size === 0
 
   useEffect(() => {
     document.title = `${dirty ? '● ' : ''}${state.fileName} · Dataflow Editor`
@@ -96,6 +110,25 @@ export function App() {
             </button>
             <button type="button" className="btn btn--ghost" onClick={() => void save()} title="Ctrl+S">
               Save
+            </button>
+            <span className="toolbar__sep" />
+            <button
+              type="button"
+              className="btn btn--ghost"
+              disabled={nothingToExport}
+              title="Download the diagram as a vector image"
+              onClick={() => exportAs('svg')}
+            >
+              Export SVG
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              disabled={nothingToExport}
+              title="Download the diagram as a PNG image"
+              onClick={() => exportAs('png')}
+            >
+              Export PNG
             </button>
             <span className="toolbar__sep" />
             <button

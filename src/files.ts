@@ -81,11 +81,16 @@ export async function saveFile(
     throw error
   }
 
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/yaml' }))
+  downloadFile(name, new Blob([text], { type: 'application/yaml' }))
+  return { name, handle: null }
+}
+
+/** Hands a file to the browser's downloads. */
+export function downloadFile(name: string, content: Blob): void {
+  const url = URL.createObjectURL(content)
   const link = document.createElement('a')
   link.href = url
   link.download = name
   link.click()
   URL.revokeObjectURL(url)
-  return { name, handle: null }
 }

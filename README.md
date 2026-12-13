@@ -49,6 +49,7 @@ Rules:
 | Highlight one type | Hover it in the Types legend |
 | Undo a canvas change | `Ctrl+Z` in the text editor |
 | Look up the spec syntax | "Syntax" tab next to Problems |
+| Get a picture of the diagram | "Export SVG" or "Export PNG" in the toolbar |
 
 Canvas changes are written into the text in place: comments and formatting are
 kept. A `requires: [a, b]` list becomes a mapping the first time one of its
@@ -63,6 +64,21 @@ every node, and from then on only new nodes are placed automatically.
 "Save" (`Ctrl+S`) read and write `.yaml` files: in Chromium over https or
 localhost, Save writes back to the opened file; in other browsers it downloads
 the file. A dot next to the file name marks changes not yet saved to a file.
+
+**Images.** "Export SVG" and "Export PNG" download the whole diagram as the
+canvas shows it, whatever the zoom: confirmed wires solid, suggestions dashed,
+open inputs marked. The file is named after the spec (`robot.yaml` gives
+`robot.svg`). To show it in Markdown, commit the file next to the document and
+link it by path:
+
+```markdown
+![Robot navigation data flow](docs/robot.svg)
+```
+
+The SVG is plain shapes and text, so it stays sharp at any size and can be
+edited in a vector editor; it uses the fonts of whoever views it. The PNG is
+rendered at twice the canvas size with the fonts of your machine. The images
+are made in the browser; export again after changing the diagram.
 
 While the text has errors that stop it from being read, the canvas shows the
 last valid version and is read-only.
@@ -116,3 +132,4 @@ If the volume gets out of step with `package-lock.json`, reset it with
 | `src/components/` | Canvas, node, wire, text editor, problems list. |
 | `src/useDocument.ts` | The open document: text, parsed graph, browser storage, file open/save. |
 | `src/layout.ts` | Automatic layout (ELK). |
+| `src/export/` | SVG and PNG export: reads the diagram off the canvas and draws it as a standalone SVG. |

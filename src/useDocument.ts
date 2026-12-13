@@ -142,6 +142,7 @@ export function useDocument() {
     state,
     dirty: state.text !== state.savedText,
     notice,
+    showNotice: setNotice,
     dismissNotice: useCallback(() => setNotice(null), []),
     setText,
     edit,

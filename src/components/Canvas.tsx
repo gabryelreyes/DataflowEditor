@@ -23,7 +23,7 @@ import {
   type XY,
 } from '../core/model'
 import { useGraph } from '../graph-context'
-import { handleType, inHandle, outHandle } from '../handles'
+import { handleType, inHandle, outHandle, UNPLACED } from '../handles'
 import { layoutGraph, type LayoutNode, type LayoutPort } from '../layout'
 import { PortNode } from './PortNode'
 import { DragWire, WireEdge, type WireEdgeType } from './WireEdge'
@@ -33,9 +33,6 @@ const FIT_PADDING = { top: '40px', right: '40px', bottom: '70px', left: '40px' }
 
 /** Wait this long after the last change to the ports before laying out again, so typing does not make nodes jump. */
 const LAYOUT_DELAY_MS = 250
-
-/** Marks a node that has no position yet. It stays invisible until the layout has placed it. */
-const UNPLACED = 'is-unplaced'
 
 const nodeTypes = { port: PortNode }
 const edgeTypes = { wire: WireEdge }
