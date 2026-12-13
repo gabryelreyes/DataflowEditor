@@ -1,0 +1,44 @@
+name: dataflow-editor
+
+services:
+  # Production: static bundle behind unprivileged nginx. `docker compose up -d`
+  app:
+    build:
+      context: .
+      target: prod
+    image: typed-port-dataflow-editor:local
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  # Development: Vite with hot reload. `docker compose up dev`
+  dev:
+    profiles: [dev]
+    build: &dev-build
+      context: .
+      target: dev
+    image: &dev-image typed-port-dataflow-editor:dev
+    ports:
+      - "127.0.0.1:${DEV_PORT:-5173}:5173"
+    volumes: &dev-volumes
+      - .:/app
+      - node_modules:/app/node_modules
+
+  # Type-check and lint. `docker compose run --rm check`
+  check:
+    profiles: [dev]
+    build: *dev-build
+    image: *dev-image
+    command: ["npm", "run", "check"]
+    volumes: *dev-volumes
+
+volumes:
+  node_modules:

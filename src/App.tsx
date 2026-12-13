@@ -1,0 +1,140 @@
+import { useReactFlow } from '@xyflow/react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Canvas } from './components/Canvas'
+import type { CodeEditorHandle } from './components/CodeEditor'
+import { SplitPane } from './components/SplitPane'
+import { TextPane } from './components/TextPane'
+import { clearLayout, clearSource, setSource, writeLayout } from './core/edit'
+import type { WireRef, XY } from './core/model'
+import type { Diagnostic } from './core/parse'
+import { GraphContext, type GraphContextValue } from './graph-context'
+import { useDocument } from './useDocument'
+
+export function App() {
+  const flow = useReactFlow()
+  const { state, dirty, notice, dismissNotice, setText, edit, newDocument, open, save } = useDocument()
+  const [focusType, setFocusType] = useState<string | null>(null)
+  const [showText, setShowText] = useState(true)
+  const editor = useRef<CodeEditorHandle>(null)
+
+  const connect = useCallback((wire: WireRef) => edit((text) => setSource(text, wire)), [edit])
+  const disconnect = useCallback((wire: WireRef) => edit((text) => clearSource(text, wire)), [edit])
+  const savePositions = useCallback(
+    (positions: Map<string, XY>) => edit((text) => writeLayout(text, positions)),
+    [edit],
+  )
+  const discardLayout = useCallback(() => edit(clearLayout), [edit])
+
+  const graph = useMemo<GraphContextValue>(
+    () => ({ graph: state.graph, focusType, setFocusType, connect, disconnect }),
+    [state.graph, focusType, connect, disconnect],
+  )
+
+  const openDiagnostic = useCallback(
+    (diagnostic: Diagnostic) => {
+      if (diagnostic.range) editor.current?.reveal(diagnostic.range[0], diagnostic.range[1])
+      const id = diagnostic.node
+      if (id === undefined || !flow.getNode(id)) return
+      flow.setNodes((nodes) => nodes.map((node) => ({ ...node, selected: node.id === id })))
+      void flow.fitView({ nodes: [{ id }], duration: 350, maxZoom: 1.15, padding: '25%' })
+    },
+    [flow],
+  )
+
+  useEffect(() => {
+    document.title = `${dirty ? '● ' : ''}${state.fileName} · Dataflow Editor`
+  }, [dirty, state.fileName])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        void save()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [save])
+
+  return (
+    <GraphContext.Provider value={graph}>
+      <div className="app">
+        <header className="toolbar">
+          <div className="toolbar__brand">
+            <svg viewBox="0 0 32 32" width="20" height="20" aria-hidden>
+              <path
+                d="M8 9 C17 9 15 23 24 23"
+                fill="none"
+                stroke="#4fc3f7"
+                strokeWidth="2.6"
+                strokeLinecap="round"
+              />
+              <circle cx="8" cy="9" r="4" fill="#ffb74d" />
+              <circle cx="24" cy="23" r="4" fill="#ba68c8" />
+            </svg>
+            <span>Dataflow Editor</span>
+          </div>
+          <span
+            className="toolbar__file"
+            title={dirty ? 'Changes not saved to a file yet (they are kept in this browser)' : undefined}
+          >
+            {state.fileName}
+            {dirty && <span className="toolbar__dirty" aria-label="unsaved changes" />}
+          </span>
+
+          <div className="toolbar__actions">
+            <button type="button" className="btn btn--ghost" onClick={newDocument}>
+              New
+            </button>
+            <button type="button" className="btn btn--ghost" onClick={() => void open()}>
+              Open…
+            </button>
+            <button type="button" className="btn btn--ghost" onClick={() => void save()} title="Ctrl+S">
+              Save
+            </button>
+            <span className="toolbar__sep" />
+            <button
+              type="button"
+              className={`btn btn--ghost${showText ? ' is-on' : ''}`}
+              aria-pressed={showText}
+              onClick={() => setShowText((visible) => !visible)}
+            >
+              Text panel
+            </button>
+          </div>
+        </header>
+
+        {notice !== null && (
+          <div className="notice" role="alert">
+            <span>{notice}</span>
+            <button type="button" className="btn btn--ghost" onClick={dismissNotice}>
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <SplitPane
+          showLeft={showText}
+          left={
+            <TextPane
+              key={state.revision}
+              editorRef={editor}
+              text={state.text}
+              onChange={setText}
+              diagnostics={state.diagnostics}
+              onOpenDiagnostic={openDiagnostic}
+            />
+          }
+          right={
+            <Canvas
+              key={state.revision}
+              readOnly={!state.valid}
+              onSavePositions={savePositions}
+              onClearLayout={discardLayout}
+            />
+          }
+        />
+      </div>
+    </GraphContext.Provider>
+  )
+}

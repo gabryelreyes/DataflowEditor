@@ -1,0 +1,417 @@
+import {
+  Background,
+  BackgroundVariant,
+  Controls,
+  MiniMap,
+  Panel,
+  ReactFlow,
+  useNodesInitialized,
+  useNodesState,
+  useReactFlow,
+  type Connection,
+  type Node,
+  type OnEdgesChange,
+  type ReactFlowInstance,
+} from '@xyflow/react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { FALLBACK_COLOR } from '../core/colors'
+import {
+  deriveWires,
+  layoutSignature,
+  possibleWires,
+  type Graph,
+  type XY,
+} from '../core/model'
+import { useGraph } from '../graph-context'
+import { handleType, inHandle, outHandle } from '../handles'
+import { layoutGraph, type LayoutNode, type LayoutPort } from '../layout'
+import { PortNode } from './PortNode'
+import { DragWire, WireEdge, type WireEdgeType } from './WireEdge'
+
+// Extra room at the bottom keeps the fitted graph clear of the hint bar.
+const FIT_PADDING = { top: '40px', right: '40px', bottom: '70px', left: '40px' } as const
+
+/** Wait this long after the last change to the ports before laying out again, so typing does not make nodes jump. */
+const LAYOUT_DELAY_MS = 250
+
+/** Marks a node that has no position yet. It stays invisible until the layout has placed it. */
+const UNPLACED = 'is-unplaced'
+
+const nodeTypes = { port: PortNode }
+const edgeTypes = { wire: WireEdge }
+
+const isValidConnection = (c: WireEdgeType | Connection) =>
+  c.source !== c.target &&
+  handleType(c.sourceHandle) !== null &&
+  handleType(c.sourceHandle) === handleType(c.targetHandle)
+
+interface CanvasProps {
+  /** The text currently has errors, so the canvas shows the last valid version and takes no edits. */
+  readOnly: boolean
+  onSavePositions: (positions: Map<string, XY>) => void
+  onClearLayout: () => void
+}
+
+export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps) {
+  const { graph, focusType, setFocusType, connect, disconnect } = useGraph()
+  const flow = useReactFlow()
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
+  const [selectedWires, setSelectedWires] = useState<ReadonlySet<string>>(new Set())
+
+  // Bring the canvas nodes in line whenever the spec yields a new graph.
+  const [synced, setSynced] = useState<Graph | null>(null)
+  if (synced !== graph) {
+    setSynced(graph)
+    setNodes((current) => reconcile(current, graph))
+  }
+
+  const wires = useMemo(() => deriveWires(graph), [graph])
+  const wireById = useMemo(() => new Map(wires.map((w) => [w.id, w])), [wires])
+
+  const unplacedKey = nodes
+    .filter((node) => node.className === UNPLACED)
+    .map((node) => node.id)
+    .join('\n')
+  const edges = useMemo<WireEdgeType[]>(() => {
+    const unplaced = new Set(unplacedKey === '' ? [] : unplacedKey.split('\n'))
+    return wires.map((wire) => {
+      const confirmed = wire.kind === 'confirmed'
+      const dimmed = focusType !== null && focusType !== wire.type
+      return {
+        id: wire.id,
+        type: 'wire',
+        source: wire.from,
+        target: wire.to,
+        sourceHandle: outHandle(wire.type),
+        targetHandle: inHandle(wire.type),
+        data: { wire, color: graph.types.get(wire.type)?.color ?? FALLBACK_COLOR },
+        className: `wire wire--${wire.kind}${dimmed ? ' is-dimmed' : ''}`,
+        hidden: unplaced.has(wire.from) || unplaced.has(wire.to),
+        selected: confirmed && selectedWires.has(wire.id),
+        selectable: confirmed,
+        deletable: confirmed && !readOnly,
+        zIndex: confirmed ? 1 : 0,
+      }
+    })
+  }, [wires, graph, focusType, selectedWires, unplacedKey, readOnly])
+
+  const onEdgesChange = useCallback<OnEdgesChange<WireEdgeType>>(
+    (changes) => {
+      const selection = changes.getByType('select')
+      if (selection.length > 0) {
+        setSelectedWires((current) => {
+          const next = new Set(current)
+          for (const change of selection) {
+            if (change.selected) next.add(change.id)
+            else next.delete(change.id)
+          }
+          return next
+        })
+      }
+      for (const change of changes.getByType('remove')) {
+        const wire = wireById.get(change.id)
+        if (wire?.kind === 'confirmed') disconnect(wire)
+      }
+    },
+    [wireById, disconnect],
+  )
+
+  const onEdgeClick = useCallback(
+    (_event: unknown, edge: WireEdgeType) => {
+      const wire = edge.data?.wire
+      if (wire?.kind === 'suggestion' && !readOnly) connect(wire)
+    },
+    [connect, readOnly],
+  )
+
+  const onConnect = useCallback(
+    (c: Connection) => {
+      const type = handleType(c.sourceHandle)
+      if (type) connect({ from: c.source, to: c.target, type })
+    },
+    [connect],
+  )
+
+  // --- layout -----------------------------------------------------------------
+  // Without saved positions the whole graph is laid out automatically, again
+  // whenever nodes or ports change. Once positions are saved, only nodes that
+  // are new get placed; everything else stays where the user put it.
+
+  const measured = useNodesInitialized()
+  const signature = useMemo(() => layoutSignature(graph), [graph])
+  const pinned = graph.positions.size > 0
+  const [layoutRequest, setLayoutRequest] = useState(0)
+  /** Ports signature the current automatic layout was computed for. */
+  const autoSignature = useRef<string | null>(null)
+  /** The next layout runs without the typing delay: first load, or the button. */
+  const eager = useRef(true)
+  const layoutRun = useRef(0)
+
+  useEffect(() => {
+    if (!measured || graph.nodes.size === 0) return
+    if (pinned) autoSignature.current = null
+
+    const timer = window.setTimeout(
+      () => {
+        eager.current = false
+        const current = flow.getNodes()
+        const unplaced = current.filter((node) => node.className === UNPLACED).map((node) => node.id)
+        const full = !pinned && autoSignature.current !== signature
+        if (!full && unplaced.length === 0) return
+
+        const run = ++layoutRun.current
+        const sizes = measureNodes(flow, graph)
+        const place = (targets: Map<string, XY>) =>
+          setNodes((list) =>
+            list.map((node) => {
+              const position = targets.get(node.id)
+              return position ? { ...node, position, className: undefined } : node
+            }),
+          )
+        layoutGraph(sizes, toLayoutEdges(graph, sizes)).then(
+          (computed) => {
+            if (run !== layoutRun.current) return
+            if (full) autoSignature.current = signature
+            place(full ? computed : placeNewNodes(computed, new Set(unplaced), current, sizes))
+            if (full) {
+              window.requestAnimationFrame(() => void flow.fitView({ padding: FIT_PADDING, duration: 300 }))
+            }
+          },
+          (error: unknown) => {
+            // Never leave nodes invisible: put the unplaced ones somewhere sensible.
+            console.error('Automatic layout failed', error)
+            if (run === layoutRun.current) place(placeNewNodes(new Map(), new Set(unplaced), current, sizes))
+          },
+        )
+      },
+      eager.current ? 0 : LAYOUT_DELAY_MS,
+    )
+    return () => window.clearTimeout(timer)
+  }, [measured, signature, pinned, layoutRequest, graph, flow, setNodes])
+
+  const relayout = useCallback(() => {
+    eager.current = true
+    autoSignature.current = null
+    if (pinned) onClearLayout()
+    setLayoutRequest((count) => count + 1)
+  }, [pinned, onClearLayout])
+
+  // --- saving positions ---------------------------------------------------------
+  // Dragging any node saves the position of every node, so the diagram stays
+  // exactly as it looks from then on.
+
+  const dragStart = useRef(new Map<string, XY>())
+  const rememberStart = useCallback((dragged: Node[]) => {
+    dragStart.current = new Map(dragged.map((node) => [node.id, node.position]))
+  }, [])
+  const savePositions = useCallback(
+    (dragged: Node[]) => {
+      if (readOnly) return
+      const moved = dragged.some((node) => {
+        const start = dragStart.current.get(node.id)
+        return !start || start.x !== node.position.x || start.y !== node.position.y
+      })
+      if (!moved) return
+      const positions = new Map<string, XY>()
+      for (const node of flow.getNodes()) {
+        if (node.className !== UNPLACED) positions.set(node.id, node.position)
+      }
+      for (const node of dragged) positions.set(node.id, node.position)
+      onSavePositions(positions)
+    },
+    [flow, readOnly, onSavePositions],
+  )
+
+  return (
+    <ReactFlow
+      className="canvas"
+      forceColorMode="dark"
+      nodes={nodes}
+      edges={edges}
+      nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
+      onNodesChange={onNodesChange}
+      onEdgesChange={onEdgesChange}
+      onEdgeClick={onEdgeClick}
+      onConnect={onConnect}
+      onNodeDragStart={(_event, _node, dragged) => rememberStart(dragged)}
+      onNodeDragStop={(_event, _node, dragged) => savePositions(dragged)}
+      onSelectionDragStart={(_event, dragged) => rememberStart(dragged)}
+      onSelectionDragStop={(_event, dragged) => savePositions(dragged)}
+      isValidConnection={isValidConnection}
+      connectionLineComponent={DragWire}
+      connectionRadius={28}
+      minZoom={0.2}
+      maxZoom={2}
+      deleteKeyCode={['Backspace', 'Delete']}
+      nodesConnectable={!readOnly}
+      nodesDraggable={!readOnly}
+      nodesFocusable={false}
+    >
+      <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} />
+      <Controls showInteractive={false} />
+      <MiniMap pannable zoomable nodeBorderRadius={4} />
+
+      {graph.types.size > 0 && (
+        <Panel position="top-left" className="legend">
+          <h2 className="legend__title">Types</h2>
+          <ul className="legend__list" onMouseLeave={() => setFocusType(null)}>
+            {[...graph.types].map(([name, def]) => (
+              <li
+                key={name}
+                className={`legend__item${focusType === name ? ' is-active' : ''}`}
+                onMouseEnter={() => setFocusType(name)}
+              >
+                <span className="legend__dot" style={{ background: def.color }} />
+                {name}
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
+      <Panel position="top-right">
+        <button
+          type="button"
+          className="btn"
+          disabled={readOnly || graph.nodes.size === 0}
+          title={pinned ? 'Discard the saved positions and arrange the nodes automatically' : 'Arrange the nodes again'}
+          onClick={relayout}
+        >
+          Auto-layout
+        </button>
+      </Panel>
+
+      {readOnly && (
+        <Panel position="top-center" className="banner">
+          The spec has errors. Showing the last valid version, read-only, until they are fixed.
+        </Panel>
+      )}
+
+      {graph.nodes.size === 0 ? (
+        <Panel position="center-left" className="empty">
+          No nodes yet. Add some under <code>nodes:</code> in the text panel.
+        </Panel>
+      ) : (
+        <Panel position="bottom-center" className="hint">
+          <span>
+            <i className="hint__dash" /> click a dashed wire to confirm it
+          </span>
+          <span>drag from port to port to connect</span>
+          <span>
+            select a wire, then <kbd>Del</kbd> to remove
+          </span>
+        </Panel>
+      )}
+    </ReactFlow>
+  )
+}
+
+/** Canvas nodes for a graph: existing ones keep their state, saved positions win, new ones wait for the layout. */
+function reconcile(current: Node[], graph: Graph): Node[] {
+  const existing = new Map(current.map((node) => [node.id, node]))
+  return [...graph.nodes.keys()].map((id): Node => {
+    const node = existing.get(id)
+    const saved = graph.positions.get(id)
+    if (!node) {
+      return {
+        id,
+        type: 'port',
+        position: saved ?? { x: 0, y: 0 },
+        data: {},
+        className: saved ? undefined : UNPLACED,
+      }
+    }
+    const inPlace =
+      !saved ||
+      (node.position.x === saved.x && node.position.y === saved.y && node.className !== UNPLACED)
+    return inPlace ? node : { ...node, position: saved, className: undefined }
+  })
+}
+
+/** Node sizes and port positions as rendered, so the layout matches what is on screen. */
+function measureNodes(flow: ReactFlowInstance, graph: Graph): LayoutNode[] {
+  return [...graph.nodes.keys()].map((id) => {
+    const internal = flow.getInternalNode(id)
+    const bounds = internal?.internals.handleBounds
+    const width = internal?.measured.width ?? 200
+    const ports: LayoutPort[] = []
+    for (const handle of bounds?.target ?? []) {
+      if (handle.id) ports.push({ id: portId(id, handle.id), side: 'WEST', x: 0, y: handle.y + handle.height / 2 })
+    }
+    for (const handle of bounds?.source ?? []) {
+      if (handle.id) ports.push({ id: portId(id, handle.id), side: 'EAST', x: width, y: handle.y + handle.height / 2 })
+    }
+    return { id, width, height: internal?.measured.height ?? 80, ports }
+  })
+}
+
+const portId = (node: string, handle: string) => `${node}\n${handle}`
+
+/** Layout edges between ports. A wire whose port has not been measured yet is left out. */
+function toLayoutEdges(graph: Graph, sizes: LayoutNode[]) {
+  const known = new Set(sizes.flatMap((node) => node.ports.map((port) => port.id)))
+  return possibleWires(graph)
+    .map((wire, index) => ({
+      id: `e${index}`,
+      fromPort: portId(wire.from, outHandle(wire.type)),
+      toPort: portId(wire.to, inHandle(wire.type)),
+    }))
+    .filter((edge) => known.has(edge.fromPort) && known.has(edge.toPort))
+}
+
+/**
+ * Positions for nodes that are new in a diagram whose other nodes are already
+ * placed: where the automatic layout would put them, shifted into the frame of
+ * the existing nodes and moved down until they overlap nothing.
+ */
+function placeNewNodes(
+  computed: Map<string, XY>,
+  unplaced: Set<string>,
+  current: Node[],
+  sizes: LayoutNode[],
+): Map<string, XY> {
+  const GAP = 24
+  const size = new Map(sizes.map((node) => [node.id, node]))
+  const placed = current.filter((node) => !unplaced.has(node.id))
+
+  // Offset between the computed layout and where the placed nodes actually are.
+  let dx = 0
+  let dy = 0
+  if (placed.length > 0) {
+    const min = (values: number[]) => Math.min(...values)
+    dx = min(placed.map((n) => n.position.x)) - min(placed.map((n) => computed.get(n.id)?.x ?? 0))
+    dy = min(placed.map((n) => n.position.y)) - min(placed.map((n) => computed.get(n.id)?.y ?? 0))
+  }
+
+  const occupied = placed.map((node) => ({
+    x: node.position.x,
+    y: node.position.y,
+    width: size.get(node.id)?.width ?? 200,
+    height: size.get(node.id)?.height ?? 80,
+  }))
+  const targets = new Map<string, XY>()
+  for (const id of unplaced) {
+    const at = computed.get(id) ?? { x: 0, y: 0 }
+    const box = {
+      x: Math.round(at.x + dx),
+      y: Math.round(at.y + dy),
+      width: size.get(id)?.width ?? 200,
+      height: size.get(id)?.height ?? 80,
+    }
+    for (let guard = 0; guard < 200; guard++) {
+      const hit = occupied.find(
+        (other) =>
+          box.x < other.x + other.width + GAP &&
+          other.x < box.x + box.width + GAP &&
+          box.y < other.y + other.height + GAP &&
+          other.y < box.y + box.height + GAP,
+      )
+      if (!hit) break
+      box.y = hit.y + hit.height + GAP
+    }
+    occupied.push(box)
+    targets.set(id, { x: box.x, y: box.y })
+  }
+  return targets
+}
