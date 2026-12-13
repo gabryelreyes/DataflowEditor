@@ -5,6 +5,7 @@ import type { CodeEditorHandle } from './components/CodeEditor'
 import { SplitPane } from './components/SplitPane'
 import { TextPane } from './components/TextPane'
 import { clearLayout, clearSource, setSource, writeLayout } from './core/edit'
+import { formatSpec } from './core/format'
 import type { WireRef, XY } from './core/model'
 import type { Diagnostic } from './core/parse'
 import { GraphContext, type GraphContextValue } from './graph-context'
@@ -24,6 +25,10 @@ export function App() {
     [edit],
   )
   const discardLayout = useCallback(() => edit(clearLayout), [edit])
+  const format = useCallback(
+    () => edit(formatSpec, 'The spec has syntax errors. Fix them, then format again.'),
+    [edit],
+  )
 
   const graph = useMemo<GraphContextValue>(
     () => ({ graph: state.graph, focusType, setFocusType, connect, disconnect }),
@@ -121,6 +126,7 @@ export function App() {
               editorRef={editor}
               text={state.text}
               onChange={setText}
+              onFormat={format}
               diagnostics={state.diagnostics}
               onOpenDiagnostic={openDiagnostic}
             />

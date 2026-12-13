@@ -48,6 +48,7 @@ Rules:
 | Jump to a problem | Click it in the Problems list |
 | Highlight one type | Hover it in the Types legend |
 | Undo a canvas change | `Ctrl+Z` in the text editor |
+| Look up the spec syntax | "Syntax" tab next to Problems |
 
 Canvas changes are written into the text in place: comments and formatting are
 kept. A `requires: [a, b]` list becomes a mapping the first time one of its

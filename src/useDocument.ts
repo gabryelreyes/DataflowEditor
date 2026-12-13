@@ -64,6 +64,8 @@ const confirmDiscard = (state: DocumentState) =>
   state.text === state.savedText ||
   window.confirm('Discard the changes that have not been saved to a file?')
 
+const CANNOT_WRITE = 'That change could not be written to the spec. Fix the errors in the text first.'
+
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /**
@@ -93,11 +95,14 @@ export function useDocument() {
 
   const setText = useCallback((text: string) => commit(withText(latest.current, text)), [commit])
 
-  /** Applies a change made on the canvas. `change` returns null when it cannot be expressed. */
+  /**
+   * Applies a change computed from the text, such as an edit made on the canvas.
+   * `change` returns null when it cannot be done; `failure` is then shown.
+   */
   const edit = useCallback(
-    (change: (text: string) => string | null) => {
+    (change: (text: string) => string | null, failure = CANNOT_WRITE) => {
       const next = change(latest.current.text)
-      if (next === null) setNotice('That change could not be written to the spec. Fix the errors in the text first.')
+      if (next === null) setNotice(failure)
       else commit(withText(latest.current, next))
     },
     [commit],

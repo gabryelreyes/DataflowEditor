@@ -1,11 +1,23 @@
+import {
+  autocompletion,
+  insertCompletionText,
+  pickedCompletion,
+  snippet,
+  startCompletion,
+  type Completion,
+  type CompletionContext,
+  type CompletionResult,
+} from '@codemirror/autocomplete'
 import { yaml } from '@codemirror/lang-yaml'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { lintGutter, setDiagnostics, type Diagnostic as EditorDiagnostic } from '@codemirror/lint'
 import { Annotation, Transaction } from '@codemirror/state'
-import { EditorView } from '@codemirror/view'
+import { EditorView, keymap } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { basicSetup } from 'codemirror'
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
+import { completeAt, type Suggestion } from '../core/complete'
+import type { Graph } from '../core/model'
 import type { Diagnostic } from '../core/parse'
 
 const theme = EditorView.theme(
@@ -43,6 +55,15 @@ const theme = EditorView.theme(
     '.cm-diagnostic-error': { borderLeft: '3px solid var(--danger)' },
     '.cm-diagnostic-warning': { borderLeft: '3px solid var(--warn)' },
     '.cm-lint-marker': { width: '0.8em', height: '0.8em' },
+    '.cm-tooltip-autocomplete > ul': { fontFamily: 'var(--font-mono)', fontSize: '12.5px' },
+    '.cm-tooltip-autocomplete > ul > li': { padding: '2px 8px' },
+    '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+      backgroundColor: 'rgba(110, 168, 255, 0.24)',
+      color: 'var(--text)',
+    },
+    '.cm-completionDetail': { color: 'var(--text-muted)', fontFamily: 'var(--font-ui)', fontStyle: 'normal' },
+    '.cm-completionMatchedText': { textDecoration: 'none', color: 'var(--accent)' },
+    '.cm-snippetField': { backgroundColor: 'rgba(110, 168, 255, 0.14)' },
   },
   { dark: true },
 )
@@ -57,6 +78,24 @@ const highlight = HighlightStyle.define([
   { tag: tags.content, color: '#d7dbe3' },
 ])
 
+/** Turns a suggestion from the spec logic into what CodeMirror inserts. */
+function toCompletion(suggestion: Suggestion): Completion {
+  const { label, detail, insert, chain } = suggestion
+  if (insert.includes('${')) return { label, detail, apply: snippet(insert) }
+  if (!chain) return { label, detail, apply: insert }
+  return {
+    label,
+    detail,
+    apply(view, completion, from, to) {
+      view.dispatch({
+        ...insertCompletionText(view.state, insert, from, to),
+        annotations: pickedCompletion.of(completion),
+      })
+      startCompletion(view)
+    },
+  }
+}
+
 /** Marks a change that came from outside the editor, so it is not reported back as typing. */
 const external = Annotation.define<boolean>()
 
@@ -68,22 +107,46 @@ export interface CodeEditorHandle {
 interface CodeEditorProps {
   value: string
   onChange: (value: string) => void
+  onFormat: () => void
   diagnostics: Diagnostic[]
+  /** The last valid graph: where auto-complete gets its node and type names. */
+  graph: Graph
   ref?: Ref<CodeEditorHandle>
 }
 
 /** YAML editor. `value` may change from outside (canvas edits); only the changed part is replaced, so the cursor, scroll position and undo history survive. */
-export function CodeEditor({ value, onChange, diagnostics, ref }: CodeEditorProps) {
+export function CodeEditor({ value, onChange, onFormat, diagnostics, graph, ref }: CodeEditorProps) {
   const host = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
+  const graphRef = useRef(graph)
+  useEffect(() => {
+    graphRef.current = graph
+  }, [graph])
 
   useEffect(() => {
     if (!host.current) return
+    const complete = (context: CompletionContext): CompletionResult | null => {
+      const found = completeAt(context.state.doc.toString(), context.pos, graphRef.current)
+      if (!found) return null
+      // Before a letter is typed, only speak up when asked or when it clearly helps.
+      if (found.from === context.pos && !context.explicit && !found.eager) return null
+      return { from: found.from, options: found.options.map(toCompletion), validFor: /^[\w.-]*$/ }
+    }
     const view = new EditorView({
       parent: host.current,
       extensions: [
+        keymap.of([
+          {
+            key: 'Shift-Alt-f',
+            run: () => {
+              onFormat()
+              return true
+            },
+          },
+        ]),
         basicSetup,
         yaml(),
+        autocompletion({ override: [complete] }),
         lintGutter(),
         theme,
         syntaxHighlighting(highlight),
@@ -99,7 +162,7 @@ export function CodeEditor({ value, onChange, diagnostics, ref }: CodeEditorProp
       view.destroy()
       viewRef.current = null
     }
-  }, [onChange])
+  }, [onChange, onFormat])
 
   useEffect(() => {
     const view = viewRef.current

@@ -1,0 +1,199 @@
+import { candidatesFor, type Graph } from './model'
+import { formatName } from './yaml-util'
+
+export interface Suggestion {
+  label: string
+  /** Short note shown next to the label. */
+  detail?: string
+  /** Text to insert. `${}` marks where the cursor goes; a tab is one indent level. */
+  insert: string
+  /** Offer the next completion right away (after inserting `type: `, the producers follow). */
+  chain?: boolean
+}
+
+export interface SuggestionList {
+  /** Start of the word being completed. */
+  from: number
+  options: Suggestion[]
+  /** Worth showing without being asked, even before a letter is typed. */
+  eager: boolean
+}
+
+type Slot = 'key' | 'value' | 'item'
+
+interface Cursor {
+  /** Keys leading to the cursor, outermost first, e.g. `nodes`, `planner`, `requires`. */
+  path: string[]
+  slot: Slot
+  /** Inside `{ }` or `[ ]` on the current line. */
+  inline: boolean
+  word: string
+}
+
+const KEY_LINE = /^(\s*)(?:- )?(?:"([^"]*)"|'([^']*)'|([^\s:#"'][^:#]*?))\s*:(?:\s|$)/
+
+/**
+ * What can be written at `offset`, given the nodes and types the spec already
+ * has: section and key names, type names, and for `type:` under `requires` the
+ * nodes that produce that type.
+ */
+export function completeAt(text: string, offset: number, graph: Graph): SuggestionList | null {
+  const cursor = locate(text, offset)
+  if (!cursor) return null
+  const { path, slot, inline, word } = cursor
+  const [section, name, part, input] = path
+  const from = offset - word.length
+  const list = (options: Suggestion[], eager = false): SuggestionList | null =>
+    options.length > 0 ? { from, options, eager } : null
+
+  if (path.length === 0 && slot === 'key' && !inline) {
+    return list(
+      [
+        { label: 'nodes', detail: 'section', insert: 'nodes:\n\t${}' },
+        { label: 'types', detail: 'section', insert: 'types:\n\t${}' },
+      ].filter((option) => !new RegExp(`^${option.label}\\s*:`, 'm').test(text)),
+    )
+  }
+
+  if (section === 'types') {
+    if (path.length === 1 && slot === 'key') {
+      const declared = declaredTypes(text)
+      return list(
+        [...graph.types.keys()]
+          .filter((type) => !declared.has(type))
+          .map((type) => ({ label: type, detail: 'type', insert: `${formatName(type)}: { color: "#\${}" }` })),
+      )
+    }
+    if (path.length === 2 && slot === 'key' && inline) {
+      return list([{ label: 'color', insert: 'color: "#${}"' }])
+    }
+    return null
+  }
+
+  if (section !== 'nodes' || name === undefined) return null
+  const node = graph.nodes.get(name)
+
+  if (path.length === 2 && slot === 'key') {
+    return list([
+      { label: 'requires', detail: 'inputs', insert: inline ? 'requires: { ${} }' : 'requires:\n\t${}' },
+      { label: 'produces', detail: 'outputs', insert: 'produces: [${}]' },
+    ])
+  }
+
+  if (path.length === 3 && part === 'produces' && slot !== 'key') {
+    const taken = new Set(node?.produces)
+    return list(typeNames(graph, taken).map((type) => ({ label: type, detail: 'type', insert: formatName(type) })))
+  }
+
+  if (path.length === 3 && part === 'requires') {
+    const taken = new Set(node?.requires)
+    return list(
+      typeNames(graph, taken).map((type) =>
+        slot === 'key'
+          ? { label: type, detail: 'type', insert: `${formatName(type)}: `, chain: true }
+          : { label: type, detail: 'type', insert: formatName(type) },
+      ),
+    )
+  }
+
+  if (path.length === 4 && part === 'requires' && input !== undefined && slot === 'value') {
+    return list(
+      candidatesFor(graph, name, input).map((producer) => ({
+        label: producer,
+        detail: `produces ${input}`,
+        insert: formatName(producer),
+      })),
+      true,
+    )
+  }
+
+  return null
+}
+
+const typeNames = (graph: Graph, taken: Set<string>) => [...graph.types.keys()].filter((type) => !taken.has(type))
+
+/** Type names written as keys under `types:`. Read from the text, which may not parse right now. */
+function declaredTypes(text: string): Set<string> {
+  const declared = new Set<string>()
+  let inside = false
+  for (const line of text.split('\n')) {
+    if (/^\S/.test(line)) inside = /^types\s*:/.test(line)
+    else if (inside) {
+      const match = KEY_LINE.exec(line)
+      const key = match?.[2] ?? match?.[3] ?? match?.[4]
+      if (key !== undefined) declared.add(key.trim())
+    }
+  }
+  return declared
+}
+
+/** Works out where in the structure the cursor is, from indentation and the current line. */
+function locate(text: string, offset: number): Cursor | null {
+  const lineStart = text.lastIndexOf('\n', offset - 1) + 1
+  const before = text.slice(lineStart, offset)
+  if (/(^|\s)#/.test(before)) return null // in a comment
+
+  const indent = before.length - before.trimStart().length
+  let rest = before.slice(indent)
+  const dashed = rest.startsWith('-')
+  if (dashed) rest = rest.slice(1).trimStart()
+
+  // Enclosing keys: walk up through lines that are indented less. A list item
+  // may sit at the same indentation as the key it belongs to.
+  const path: string[] = []
+  let limit = dashed ? indent + 1 : indent
+  const above = text.slice(0, Math.max(0, lineStart - 1)).split('\n')
+  for (let i = above.length - 1; i >= 0 && limit > 0; i--) {
+    const line = above[i] ?? ''
+    if (line.trim() === '' || line.trimStart().startsWith('#')) continue
+    const lineIndent = line.length - line.trimStart().length
+    if (lineIndent >= limit) continue
+    const match = KEY_LINE.exec(line)
+    const key = match?.[2] ?? match?.[3] ?? match?.[4]
+    if (key === undefined) return null // not a place this understands
+    path.unshift(key.trim())
+    limit = lineIndent
+  }
+
+  // The current line: follow `key:`, `{`, `[` and `,` up to the cursor.
+  let slot: Slot = dashed ? 'item' : 'key'
+  let word = ''
+  const frames: { kind: 'block' | 'map' | 'list'; keyed: boolean }[] = [{ kind: 'block', keyed: false }]
+  for (let i = 0; i < rest.length; i++) {
+    const char = rest[i] as string
+    const frame = frames[frames.length - 1]
+    if (!frame) return null // more closing than opening brackets
+
+    if (char === '"' || char === "'") {
+      const close = rest.indexOf(char, i + 1)
+      if (close === -1) return null // inside a quoted name
+      word = rest.slice(i + 1, close)
+      i = close
+    } else if (char === ':' && slot === 'key' && /^(\s|,|\}|$)/.test(rest.slice(i + 1))) {
+      path.push(word.trim())
+      frame.keyed = true
+      slot = 'value'
+      word = ''
+    } else if (char === '{' || char === '[') {
+      frames.push({ kind: char === '{' ? 'map' : 'list', keyed: false })
+      slot = char === '{' ? 'key' : 'item'
+      word = ''
+    } else if (char === ',') {
+      if (frame.keyed) path.pop()
+      frame.keyed = false
+      slot = frame.kind === 'list' ? 'item' : 'key'
+      word = ''
+    } else if (char === '}' || char === ']') {
+      if (frame.keyed) path.pop()
+      frames.pop()
+      slot = 'value'
+      word = ''
+    } else if (char === ' ' && word === '') {
+      // leading space before a word
+    } else {
+      word += char
+    }
+  }
+
+  return { path, slot, inline: frames.length > 1, word }
+}

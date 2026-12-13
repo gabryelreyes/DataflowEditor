@@ -8,20 +8,20 @@ export const SAMPLE_YAML = `# Robot navigation data flow (sample)
 # Leave it empty and the canvas suggests every node that produces the type.
 
 types:
-  imu_data:     { color: "#4fc3f7" }
-  gps_fix:      { color: "#81c784" }
-  wheel_ticks:  { color: "#ffb74d" }
-  pose:         { color: "#ba68c8" }
-  map:          { color: "#4db6ac" }
-  path:         { color: "#f06292" }
+  imu_data: { color: "#4fc3f7" }
+  gps_fix: { color: "#81c784" }
+  wheel_ticks: { color: "#ffb74d" }
+  pose: { color: "#ba68c8" }
+  map: { color: "#4db6ac" }
+  path: { color: "#f06292" }
   velocity_cmd: { color: "#fff176" }
-  diagnostics:  { color: "#e57373" }
+  diagnostics: { color: "#e57373" }
 
 nodes:
-  imu:           { produces: [imu_data] }
-  gps:           { produces: [gps_fix] }
+  imu: { produces: [imu_data] }
+  gps: { produces: [gps_fix] }
   wheel_encoder: { produces: [wheel_ticks] }
-  map_server:    { produces: [map] }
+  map_server: { produces: [map] }
 
   odometry:
     requires:
@@ -32,12 +32,12 @@ nodes:
   gps_localizer:
     requires:
       gps_fix: gps
-      imu_data:              # one candidate, not confirmed yet
+      imu_data: # one candidate, not confirmed yet
     produces: [pose]
 
   planner:
     requires:
-      pose:                  # two candidates: odometry, gps_localizer
+      pose: # two candidates: odometry, gps_localizer
       map: map_server
     produces: [path]
 
@@ -50,7 +50,7 @@ nodes:
   logger:
     requires:
       velocity_cmd: controller
-      diagnostics:           # nobody produces this
+      diagnostics: # nobody produces this
 `
 
 export const STARTER_NAME = 'untitled.yaml'
