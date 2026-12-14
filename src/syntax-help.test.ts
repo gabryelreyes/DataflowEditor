@@ -1,20 +1,57 @@
 import { describe, expect, it } from 'vitest'
 import { parseSpec } from './core/parse'
+import { SAMPLE_YAML, STARTER_YAML } from './sample'
 import { HELP_TOPICS } from './syntax-help'
 
 const examples = HELP_TOPICS.flatMap((topic) => (topic.example ? [{ tab: topic.tab, example: topic.example }] : []))
+const exampleOf = (tab: string) => parseSpec(examples.find((topic) => topic.tab === tab)!.example)
+const errorsOf = (text: string) => parseSpec(text).diagnostics.filter((d) => d.severity === 'error')
 
 describe('syntax help', () => {
   it.each(examples)('example "$tab" is a valid spec', ({ example }) => {
-    const { graph, diagnostics } = parseSpec(example)
-    expect(graph).not.toBeNull()
-    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([])
+    expect(parseSpec(example).graph).not.toBeNull()
+    expect(errorsOf(example)).toEqual([])
   })
 
   it('shows a wired and an open input side by side', () => {
-    const wiring = examples.find((topic) => topic.tab === 'Wiring')!
-    const { graph, diagnostics } = parseSpec(wiring.example)
+    const { graph, diagnostics } = exampleOf('Wiring')
     expect(graph?.sources.size).toBe(1)
     expect(diagnostics.map((d) => d.message)).toEqual(['`detector` has no source for `config`.'])
+  })
+
+  it('shows several ports of one type on a node', () => {
+    const { graph } = exampleOf('Ports')
+    expect(graph?.nodes.get('camera')?.produces.map((port) => port.type)).toEqual(['image', 'image'])
+    expect(graph?.nodes.get('fusion')?.requires.map((port) => port.type)).toEqual(['pose', 'pose'])
+  })
+
+  it('quotes a reference to a node whose name needs quotes', () => {
+    expect(exampleOf('Names').graph?.sources.size).toBe(1)
+  })
+})
+
+describe('built-in documents', () => {
+  it('are valid specs', () => {
+    expect(errorsOf(SAMPLE_YAML)).toEqual([])
+    expect(parseSpec(STARTER_YAML).diagnostics.map((d) => d.message)).toEqual(['`sink` has no source for `data`.'])
+  })
+
+  it('the sample has a node with two inputs of one type, both wired', () => {
+    const graph = parseSpec(SAMPLE_YAML).graph!
+    expect(graph.nodes.get('fusion')?.requires).toEqual([
+      { name: 'pose_odom', type: 'pose' },
+      { name: 'pose_gps', type: 'pose' },
+    ])
+    expect(graph.sources.get('fusion\npose_odom')).toEqual({ node: 'odometry', port: 'pose' })
+    expect(graph.sources.get('fusion\npose_gps')).toEqual({ node: 'gps_localizer', port: 'pose' })
+  })
+
+  it('the sample shows an input with one candidate, one with several and one with none', () => {
+    const open = parseSpec(SAMPLE_YAML).diagnostics.map((d) => [d.message, d.detail])
+    expect(open).toEqual([
+      ['`gps_localizer` has no source for `imu_data`.', 'Candidates: imu.imu_data'],
+      ['`planner` has no source for `pose`.', 'Candidates: odometry.pose, gps_localizer.pose, fusion.pose'],
+      ['`logger` has no source for `diagnostics`.', 'No node produces this type.'],
+    ])
   })
 })

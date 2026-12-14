@@ -19,8 +19,21 @@ export const HELP_TOPICS: HelpTopic[] = [
     requires: [image]
     produces: [objects]`,
     notes: [
-      'A node lists the types it produces and the types it requires. Each type becomes a port.',
+      'A node lists the ports it produces and the ports it requires. In a list of types, each port is named after its type.',
       'A node may have only one of the two, or neither.',
+    ],
+  },
+  {
+    tab: 'Ports',
+    example: `nodes:
+  camera:
+    produces: { left: image, right: image }
+  fusion:
+    requires: { pose_odom: pose, pose_gps: pose }
+    produces: [pose]`,
+    notes: [
+      'Write `name: type` to give a node several ports of one type. The type decides what a port can be wired to; the name only tells the ports apart.',
+      'A name is unique among the inputs of its node, and among its outputs.',
     ],
   },
   {
@@ -28,21 +41,20 @@ export const HELP_TOPICS: HelpTopic[] = [
     example: `nodes:
   camera: { produces: [image] }
   settings: { produces: [config] }
-  detector:
-    requires:
-      image: camera # wired: type, then producer
-      config: # open: suggested on the canvas`,
+  detector: { requires: [image, config] }
+wires:
+  detector.image: camera.image # input: output`,
     notes: [
-      'Name the producer after the type to wire an input. Leave it empty and the canvas suggests every node that produces the type.',
-      'An input takes exactly one producer. An output can feed any number of inputs.',
-      '`requires: [image, config]` is the short form for inputs that are all open.',
+      'A wire is written `input: output`, each side as `node.port`. It joins two ports of the same type, whatever their names.',
+      'An input takes exactly one output. An output can feed any number of inputs.',
+      'An input without a wire is open: the canvas suggests every output of its type.',
     ],
   },
   {
     tab: 'One-line',
     example: `nodes:
   camera: { produces: [image] }
-  detector: { requires: { image: camera }, produces: [objects] }`,
+  detector: { requires: { frame: image }, produces: [objects] }`,
     notes: ['Any node can be written on one line with `{ }`.'],
   },
   {
@@ -72,15 +84,18 @@ layout:
     tab: 'Names',
     example: `nodes:
   "front camera": { produces: [image] } # text after a hash is a comment
-  detector:
-    requires:
-      image: "front camera"`,
-    notes: ['Put names with spaces or special characters in quotes.'],
+  detector: { requires: [image] }
+wires:
+  detector.image: "front camera.image"`,
+    notes: [
+      'Put names with spaces or special characters in quotes. A reference is quoted as a whole.',
+      'A reference is split at its first dot, so a node name cannot contain one. Port and type names can.',
+    ],
   },
   {
     tab: 'Keys',
     notes: [
-      'Suggestions appear while you type: section and key names, known types, and after `type:` under `requires` the nodes that produce that type.',
+      'Suggestions appear while you type: section and key names, known types for ports, and under `wires` the open inputs and the outputs that fit each of them.',
     ],
     keys: [
       ['Tab', 'Indent the line or selection; pick a suggestion'],

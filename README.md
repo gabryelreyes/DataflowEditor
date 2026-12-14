@@ -1,9 +1,9 @@
 # DataflowEditor
 
-Web editor for dataflow diagrams between nodes. Each node declares the types it
-**produces** and **requires**. The editor suggests wires by matching types, and
-you confirm which producer feeds each input. The diagram is a YAML text; the
-canvas and the text edit the same document.
+Web editor for dataflow diagrams between nodes. Each node declares the ports it
+**produces** and **requires**; a port has a name and a type. The editor suggests
+wires by matching types, and you confirm which output feeds each input. The
+diagram is a YAML text; the canvas and the text edit the same document.
 
 ## Spec
 
@@ -12,30 +12,38 @@ types:                       # optional: only needed to choose a colour
   pose: { color: "#ba68c8" }
 
 nodes:
-  odometry:      { produces: [pose] }
+  camera:   { produces: { left: image, right: image } }   # name: type
+  odometry: { produces: [pose] }                          # list: name = type
   gps_localizer: { produces: [pose] }
 
-  planner:
-    requires:
-      pose: odometry         # confirmed: `type: producer`
-      map:                   # open: the canvas suggests every producer of `map`
-    produces: [path]
+  fusion:
+    requires: { pose_odom: pose, pose_gps: pose, left_img: image }
+    produces: [pose]
 
-  logger:
-    requires: [path]         # short form, all inputs open
+wires:                       # input: output, both `node.port`
+  fusion.pose_odom: odometry.pose
+  fusion.left_img: camera.left
+                             # fusion.pose_gps is open: the canvas suggests
+                             # every output of type `pose`
 
 layout:                      # written by the editor when you drag nodes
-  planner: { x: 320, y: 40 }
+  fusion: { x: 320, y: 40 }
 ```
 
 Rules:
 
-- An input takes exactly one producer. An output can feed any number of inputs.
-- Nothing is wired automatically. Matching producers appear as dashed
-  suggestions until you confirm one.
-- The only warning about the graph is an input without a confirmed producer.
-  Errors are for text that is wrong: YAML syntax, a source that is not a node or
-  does not produce the type, several producers on one input.
+- A port is a name and a type. The type decides what it can be wired to and its
+  colour; the name only tells ports apart, so a node can have several ports of
+  one type. In a list, each port is named after its type.
+- A wire joins an output and an input of the same type, whatever their names.
+  An input takes exactly one output. An output can feed any number of inputs.
+- A reference is `node.port`, split at the first dot: a node name cannot
+  contain a dot, port and type names can.
+- Nothing is wired automatically. Matching outputs appear as dashed suggestions
+  until you confirm one.
+- The only warning about the graph is an input without a wire. Errors are for
+  text that is wrong: YAML syntax, a wire that names a port that does not exist
+  or joins two types, two wires on one input.
 - Types that are used but not listed under `types` get an automatic colour.
 
 ## Using the editor
@@ -45,6 +53,7 @@ Rules:
 | Confirm a suggestion | Click the dashed wire |
 | Connect or re-route | Drag from one port to another of the same type; dropping on a connected input replaces its wire |
 | Remove a wire | Select it, then `Del` or the "Disconnect" button |
+| Remove a node | Select it, then `Del`; its wires and its saved position go with it |
 | Jump to a problem | Click it in the Problems list |
 | Highlight one type | Hover it in the Types legend |
 | Undo a canvas change | `Ctrl+Z` in the text editor |
@@ -52,8 +61,9 @@ Rules:
 | Get a picture of the diagram | "Export SVG" or "Export PNG" in the toolbar |
 
 Canvas changes are written into the text in place: comments and formatting are
-kept. A `requires: [a, b]` list becomes a mapping the first time one of its
-inputs is wired.
+kept. Wiring only adds, changes or removes a line under `wires:` and never
+touches a node definition. Deleting a node removes it from `nodes:`, `wires:`
+and `layout:` in one step.
 
 **Layout.** Without a `layout` section the nodes are arranged automatically,
 again whenever nodes or ports change. Dragging a node saves the position of
