@@ -59,6 +59,7 @@ Rules:
 | Highlight one type | Hover it in the Types legend |
 | Undo a canvas change | `Ctrl+Z` in the text editor |
 | Look up the spec syntax | "Syntax" tab next to Problems |
+| See a worked example | "Sample" in the toolbar opens the built-in robot diagram |
 | Get a picture of the diagram | "Export SVG" or "Export PNG" in the toolbar |
 
 Canvas changes are written into the text in place: comments and formatting are

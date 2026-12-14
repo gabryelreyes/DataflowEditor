@@ -14,8 +14,19 @@ import { useDocument } from './useDocument'
 
 export function App() {
   const flow = useReactFlow()
-  const { state, dirty, notice, showNotice, dismissNotice, setText, edit, newDocument, open, save } =
-    useDocument()
+  const {
+    state,
+    dirty,
+    notice,
+    showNotice,
+    dismissNotice,
+    setText,
+    edit,
+    newDocument,
+    openSample,
+    open,
+    save,
+  } = useDocument()
   const [focusType, setFocusType] = useState<string | null>(null)
   const [showText, setShowText] = useState(true)
   const editor = useRef<CodeEditorHandle>(null)
@@ -114,6 +125,14 @@ export function App() {
             </button>
             <button type="button" className="btn btn--ghost" onClick={() => void open()}>
               Open…
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={openSample}
+              title="Open the built-in sample diagram"
+            >
+              Sample
             </button>
             <button type="button" className="btn btn--ghost" onClick={() => void save()} title="Ctrl+S">
               Save

@@ -108,11 +108,17 @@ export function useDocument() {
     [commit],
   )
 
-  const newDocument = useCallback(() => {
-    if (!confirmDiscard(latest.current)) return
-    fileHandle.current = null
-    commit(load(STARTER_YAML, STARTER_NAME, STARTER_YAML, latest.current.revision + 1))
-  }, [commit])
+  /** Replaces the document with a built-in one, after asking about unsaved changes. */
+  const openBuiltIn = useCallback(
+    (text: string, fileName: string) => {
+      if (!confirmDiscard(latest.current)) return
+      fileHandle.current = null
+      commit(load(text, fileName, text, latest.current.revision + 1))
+    },
+    [commit],
+  )
+  const newDocument = useCallback(() => openBuiltIn(STARTER_YAML, STARTER_NAME), [openBuiltIn])
+  const openSample = useCallback(() => openBuiltIn(SAMPLE_YAML, SAMPLE_NAME), [openBuiltIn])
 
   const open = useCallback(async () => {
     if (!confirmDiscard(latest.current)) return
@@ -147,6 +153,7 @@ export function useDocument() {
     setText,
     edit,
     newDocument,
+    openSample,
     open,
     save,
   }
