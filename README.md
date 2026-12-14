@@ -1,4 +1,4 @@
-# Typed-port dataflow editor
+# DataflowEditor
 
 Web editor for dataflow diagrams between nodes. Each node declares the types it
 **produces** and **requires**. The editor suggests wires by matching types, and

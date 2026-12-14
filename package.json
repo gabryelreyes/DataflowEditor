@@ -1,5 +1,5 @@
 {
-  "name": "typed-port-dataflow-editor",
+  "name": "dataflow-editor",
   "private": true,
   "version": "0.1.0",
   "type": "module",

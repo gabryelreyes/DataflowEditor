@@ -6,7 +6,7 @@ services:
     build:
       context: .
       target: prod
-    image: typed-port-dataflow-editor:local
+    image: dataflow-editor:local
     ports:
       - "${APP_PORT:-8080}:8080"
     read_only: true
@@ -25,7 +25,7 @@ services:
     build: &dev-build
       context: .
       target: dev
-    image: &dev-image typed-port-dataflow-editor:dev
+    image: &dev-image dataflow-editor:dev
     ports:
       - "127.0.0.1:${DEV_PORT:-5173}:5173"
     volumes: &dev-volumes
