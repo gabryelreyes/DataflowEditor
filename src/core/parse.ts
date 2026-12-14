@@ -1,6 +1,16 @@
 import { isMap, isSeq, LineCounter, parseDocument } from 'yaml'
 import { autoColor, isHexColor } from './colors'
-import { candidatesFor, emptyGraph, inputKey, type Graph } from './model'
+import {
+  candidatesFor,
+  emptyGraph,
+  findPort,
+  inputKey,
+  parseRef,
+  refText,
+  type Graph,
+  type GraphNode,
+  type Port,
+} from './model'
 import { entriesOf, isNullish, nameOf, rangeOf, type Range } from './yaml-util'
 
 export interface Diagnostic {
@@ -22,21 +32,14 @@ export interface ParseResult {
   diagnostics: Diagnostic[]
 }
 
-interface PendingSource {
-  node: string
-  type: string
-  from: string
-  at: unknown
-}
-
-const SECTIONS = ['types', 'nodes', 'layout']
+const SECTIONS = ['types', 'nodes', 'wires', 'layout']
 const MAX_SYNTAX_ERRORS = 3
 
 /**
  * Reads a spec and checks it.
  *
  * Errors mark things that are wrong in the text. The only warning about the
- * graph itself is an input without a confirmed producer.
+ * graph itself is an input without a wire.
  */
 export function parseSpec(text: string): ParseResult {
   const lineCounter = new LineCounter()
@@ -80,7 +83,7 @@ export function parseSpec(text: string): ParseResult {
   const sections = new Map<string, unknown>()
   for (const entry of entriesOf(root)) {
     if (entry.name !== null && SECTIONS.includes(entry.name)) sections.set(entry.name, entry.value)
-    else report('warning', 'Unknown section. Expected `types`, `nodes` or `layout`.', entry.keyNode)
+    else report('warning', 'Unknown section. Expected `types`, `nodes`, `wires` or `layout`.', entry.keyNode)
   }
 
   // --- types: optional, only needed to pick a colour -------------------------
@@ -112,26 +115,40 @@ export function parseSpec(text: string): ParseResult {
   }
 
   // --- nodes ----------------------------------------------------------------
-  const pending: PendingSource[] = []
   /** Where each input is written, for diagnostics. */
   const inputAt = new Map<string, unknown>()
-  /** Inputs whose written source is wrong; they already carry an error. */
-  const rejected = new Set<string>()
 
-  const readNames = (value: unknown, node: string, key: string): { name: string; at: unknown }[] => {
-    if (isNullish(value)) return []
-    if (!isSeq(value)) {
-      report('error', `\`${key}\` must be a list of type names.`, value, { node })
-      return []
+  /** Ports from a list of types (each named after its type) or a mapping `name: type`. */
+  const readPorts = (value: unknown, node: string, key: string): { port: Port; at: unknown }[] => {
+    const ports: { port: Port; at: unknown }[] = []
+    const add = (port: Port, at: unknown) => {
+      if (ports.some((known) => known.port.name === port.name)) {
+        report('error', `\`${port.name}\` is listed twice.`, at, { node })
+      } else {
+        ports.push({ port, at })
+      }
     }
-    const names: { name: string; at: unknown }[] = []
-    for (const item of value.items) {
-      const name = nameOf(item)
-      if (name === null) report('error', 'A type name must be plain text.', item ?? value, { node })
-      else if (names.some((n) => n.name === name)) report('warning', `\`${name}\` is listed twice.`, item, { node })
-      else names.push({ name, at: item })
+    if (isNullish(value)) return ports
+    if (isSeq(value)) {
+      for (const item of value.items) {
+        const type = nameOf(item)
+        if (type === null) report('error', 'A type name must be plain text.', item ?? value, { node })
+        else add({ name: type, type }, item)
+      }
+    } else if (isMap(value)) {
+      for (const entry of entriesOf(value)) {
+        if (entry.name === null) {
+          report('error', 'A port name must be plain text.', entry.keyNode, { node })
+          continue
+        }
+        const type = isNullish(entry.value) ? entry.name : nameOf(entry.value)
+        if (type === null) report('error', 'A port is written `name: type`.', entry.value, { node })
+        else add({ name: entry.name, type }, entry.keyNode)
+      }
+    } else {
+      report('error', `\`${key}\` must be a list of types or a mapping of \`name: type\`.`, value, { node })
     }
-    return names
+    return ports
   }
 
   const nodes = sections.get('nodes')
@@ -142,7 +159,12 @@ export function parseSpec(text: string): ParseResult {
         report('error', 'A node name must be plain text.', entry.keyNode)
         continue
       }
-      const def = { requires: [] as string[], produces: [] as string[] }
+      // A reference is `node.port`, split at the first dot.
+      if (node.includes('.')) {
+        report('error', 'A node name must not contain `.`.', entry.keyNode)
+        continue
+      }
+      const def: GraphNode = { requires: [], produces: [] }
       graph.nodes.set(node, def)
 
       if (isNullish(entry.value)) continue
@@ -153,36 +175,11 @@ export function parseSpec(text: string): ParseResult {
 
       for (const part of entriesOf(entry.value)) {
         if (part.name === 'produces') {
-          def.produces = readNames(part.value, node, 'produces').map((n) => n.name)
-        } else if (part.name === 'requires' && isMap(part.value)) {
-          for (const input of entriesOf(part.value)) {
-            const type = input.name
-            if (type === null) {
-              report('error', 'A type name must be plain text.', input.keyNode, { node })
-              continue
-            }
-            def.requires.push(type)
-            inputAt.set(inputKey(node, type), input.keyNode)
-            if (isNullish(input.value)) continue
-            const from = nameOf(input.value)
-            if (from !== null) {
-              pending.push({ node, type, from, at: input.value })
-              continue
-            }
-            rejected.add(inputKey(node, type))
-            report(
-              'error',
-              isSeq(input.value)
-                ? `\`${type}\` lists several producers. An input takes exactly one.`
-                : `The source of \`${type}\` must be a single node name.`,
-              input.value,
-              { node },
-            )
-          }
+          def.produces = readPorts(part.value, node, 'produces').map(({ port }) => port)
         } else if (part.name === 'requires') {
-          for (const { name, at } of readNames(part.value, node, 'requires')) {
-            def.requires.push(name)
-            inputAt.set(inputKey(node, name), at)
+          for (const { port, at } of readPorts(part.value, node, 'requires')) {
+            def.requires.push(port)
+            inputAt.set(inputKey(node, port.name), at)
           }
         } else {
           report('warning', 'Unknown key. A node takes `requires` and `produces`.', part.keyNode, { node })
@@ -195,35 +192,66 @@ export function parseSpec(text: string): ParseResult {
 
   // Types that are used but not declared still get a colour.
   for (const def of graph.nodes.values()) {
-    for (const type of [...def.requires, ...def.produces]) {
+    for (const { type } of [...def.requires, ...def.produces]) {
       if (!graph.types.has(type)) graph.types.set(type, { color: autoColor(type) })
     }
   }
 
-  // --- written sources must name a node that produces the type ---------------
-  for (const { node, type, from, at } of pending) {
-    const producer = graph.nodes.get(from)
-    let problem: string | null = null
-    if (!producer) problem = `\`${from}\` is not a node.`
-    else if (from === node) problem = `\`${node}\` cannot be its own source for \`${type}\`.`
-    else if (!producer.produces.includes(type)) problem = `\`${from}\` does not produce \`${type}\`.`
+  // --- wires: `input: output`, both written `node.port` ----------------------
+  /** Inputs whose written wire is wrong; they already carry an error. */
+  const rejected = new Set<string>()
 
-    if (problem === null) {
-      graph.sources.set(inputKey(node, type), from)
-    } else {
-      rejected.add(inputKey(node, type))
-      report('error', problem, at, { node, detail: candidateDetail(graph, node, type) })
+  const wires = sections.get('wires')
+  if (isMap(wires)) {
+    for (const entry of entriesOf(wires)) {
+      const to = entry.name === null ? null : parseRef(entry.name)
+      const input = to ? findPort(graph, to, 'requires') : undefined
+      if (!to || !input) {
+        report(
+          'error',
+          entry.name === null ? 'An input is written `node.port`.' : `\`${entry.name}\` is not an input.`,
+          entry.keyNode,
+          to && graph.nodes.has(to.node) ? { node: to.node } : {},
+        )
+        continue
+      }
+      // `input:` with nothing after it is a wire still being written.
+      if (isNullish(entry.value)) continue
+
+      const key = inputKey(to.node, to.port)
+      const written = nameOf(entry.value)
+      const from = written === null ? null : parseRef(written)
+      const output = from ? findPort(graph, from, 'produces') : undefined
+      let problem: string | null = null
+      if (written === null) problem = `The source of \`${refText(to)}\` must be a single \`node.port\`.`
+      else if (!from || !output) problem = `\`${written}\` is not an output.`
+      else if (from.node === to.node) problem = `\`${to.node}\` cannot feed itself.`
+      else if (output.type !== input.type) {
+        problem = `\`${written}\` is \`${output.type}\`, but \`${refText(to)}\` takes \`${input.type}\`.`
+      }
+
+      if (problem === null && from) {
+        graph.sources.set(key, from)
+      } else if (problem !== null) {
+        rejected.add(key)
+        report('error', problem, entry.value, {
+          node: to.node,
+          detail: candidateDetail(graph, to.node, input.type),
+        })
+      }
     }
+  } else if (!isNullish(wires)) {
+    report('error', '`wires` must be a mapping of `input: output`.', wires)
   }
 
   // --- the one graph warning: an input nobody feeds --------------------------
   for (const [node, def] of graph.nodes) {
-    for (const type of def.requires) {
-      const key = inputKey(node, type)
+    for (const input of def.requires) {
+      const key = inputKey(node, input.name)
       if (graph.sources.has(key) || rejected.has(key)) continue
-      report('warning', `\`${node}\` has no source for \`${type}\`.`, inputAt.get(key), {
+      report('warning', `\`${node}\` has no source for \`${input.name}\`.`, inputAt.get(key), {
         node,
-        detail: candidateDetail(graph, node, type),
+        detail: candidateDetail(graph, node, input.type),
       })
     }
   }
@@ -250,7 +278,7 @@ function candidateDetail(graph: Graph, node: string, type: string): string {
   const candidates = candidatesFor(graph, node, type)
   return candidates.length === 0
     ? 'No node produces this type.'
-    : `Candidates: ${candidates.join(', ')}`
+    : `Candidates: ${candidates.map(refText).join(', ')}`
 }
 
 function readPosition(value: unknown): { x: number; y: number } | null {

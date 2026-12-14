@@ -1,22 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { deriveWires, inputKey, possibleWires } from './model'
+import { deriveWires, inputKey, layoutSignature, possibleWires, refText } from './model'
 import { parseSpec } from './parse'
 
 const SPEC = `
 types:
-  a: { color: "#4fc3f7" }
+  pose: { color: "#ba68c8" }
 nodes:
-  sensor:   { produces: [a] }
-  backup:   { produces: [a] }
-  config:   { produces: [b] }
-  combiner:
-    requires:
-      a: sensor
-      b:
-    produces: [c]
-  sink:
-    requires: [c, d]
+  camera:   { produces: { left: image, right: image } }
+  odometry: { produces: [pose] }
+  gps:      { produces: [pose] }
+  fusion:
+    requires: { pose_odom: pose, pose_gps: pose, left_img: image, map: }
+    produces: [pose]
+wires:
+  fusion.pose_odom: odometry.pose
+  fusion.left_img: camera.left
 `
+/** SPEC with one more line under `wires:`. */
+const withWire = (line: string) => `${SPEC}  ${line}\n`
 
 const graphOf = (text: string) => {
   const { graph } = parseSpec(text)
@@ -29,42 +30,128 @@ const messages = (text: string, severity?: 'error' | 'warning') =>
     .map((d) => d.message)
 
 describe('parseSpec', () => {
-  it('reads nodes, ports and confirmed sources', () => {
+  it('reads both port forms', () => {
     const graph = graphOf(SPEC)
-    expect([...graph.nodes.keys()]).toEqual(['sensor', 'backup', 'config', 'combiner', 'sink'])
-    expect(graph.nodes.get('combiner')).toEqual({ requires: ['a', 'b'], produces: ['c'] })
-    expect(graph.nodes.get('sink')).toEqual({ requires: ['c', 'd'], produces: [] })
-    expect([...graph.sources]).toEqual([[inputKey('combiner', 'a'), 'sensor']])
+    expect([...graph.nodes.keys()]).toEqual(['camera', 'odometry', 'gps', 'fusion'])
+    expect(graph.nodes.get('camera')).toEqual({
+      requires: [],
+      produces: [
+        { name: 'left', type: 'image' },
+        { name: 'right', type: 'image' },
+      ],
+    })
+    expect(graph.nodes.get('odometry')?.produces).toEqual([{ name: 'pose', type: 'pose' }])
+    expect(graph.nodes.get('fusion')?.requires).toEqual([
+      { name: 'pose_odom', type: 'pose' },
+      { name: 'pose_gps', type: 'pose' },
+      { name: 'left_img', type: 'image' },
+      { name: 'map', type: 'map' },
+    ])
+  })
+
+  it('reads wires', () => {
+    expect([...graphOf(SPEC).sources]).toEqual([
+      [inputKey('fusion', 'pose_odom'), { node: 'odometry', port: 'pose' }],
+      [inputKey('fusion', 'left_img'), { node: 'camera', port: 'left' }],
+    ])
   })
 
   it('uses declared colours and gives undeclared types an automatic one', () => {
     const graph = graphOf(SPEC)
-    expect(graph.types.get('a')?.color).toBe('#4fc3f7')
-    expect(graph.types.get('b')?.color).toMatch(/^#[0-9a-f]{6}$/)
-    expect([...graph.types.keys()]).toEqual(['a', 'b', 'c', 'd'])
+    expect(graph.types.get('pose')?.color).toBe('#ba68c8')
+    expect(graph.types.get('image')?.color).toMatch(/^#[0-9a-f]{6}$/)
+    expect([...graph.types.keys()]).toEqual(['pose', 'image', 'map'])
   })
 
-  it('warns about every input without a confirmed source, and nothing else', () => {
+  it('warns about every input without a wire, and nothing else', () => {
     const { diagnostics } = parseSpec(SPEC)
     expect(diagnostics.map((d) => [d.severity, d.message, d.detail])).toEqual([
-      ['warning', '`combiner` has no source for `b`.', 'Candidates: config'],
-      ['warning', '`sink` has no source for `c`.', 'Candidates: combiner'],
-      ['warning', '`sink` has no source for `d`.', 'No node produces this type.'],
+      ['warning', '`fusion` has no source for `pose_gps`.', 'Candidates: odometry.pose, gps.pose'],
+      ['warning', '`fusion` has no source for `map`.', 'No node produces this type.'],
     ])
-    expect(diagnostics.map((d) => d.node)).toEqual(['combiner', 'sink', 'sink'])
+    expect(diagnostics.map((d) => d.node)).toEqual(['fusion', 'fusion'])
   })
 
   it('points each diagnostic at the text it is about', () => {
     const [first] = parseSpec(SPEC).diagnostics
-    expect(first?.range && SPEC.slice(...first.range)).toBe('b')
-    expect(first?.line).toBe(11)
+    expect(first?.range && SPEC.slice(...first.range)).toBe('pose_gps')
+    expect(first?.line).toBe(9)
+    const [error] = parseSpec(withWire('fusion.pose_gps: camera.left')).diagnostics.filter(
+      (d) => d.severity === 'error',
+    )
+    expect(error?.line).toBe(14)
+  })
+
+  it.each([
+    ['fusion.nope: odometry.pose', '`fusion.nope` is not an input.'],
+    ['nowhere.pose_gps: odometry.pose', '`nowhere.pose_gps` is not an input.'],
+    ['fusion: odometry.pose', '`fusion` is not an input.'],
+    ['fusion.: odometry.pose', '`fusion.` is not an input.'],
+    ['.pose_gps: odometry.pose', '`.pose_gps` is not an input.'],
+    ['fusion.pose_gps: odometry.nope', '`odometry.nope` is not an output.'],
+    ['fusion.pose_gps: odometry', '`odometry` is not an output.'],
+    ['fusion.pose_gps: odometry.', '`odometry.` is not an output.'],
+    ['fusion.pose_gps: .pose', '`.pose` is not an output.'],
+    ['fusion.pose_gps: camera.left', '`camera.left` is `image`, but `fusion.pose_gps` takes `pose`.'],
+    ['fusion.pose_gps: fusion.pose', '`fusion` cannot feed itself.'],
+    ['fusion.pose_gps: [gps.pose]', 'The source of `fusion.pose_gps` must be a single `node.port`.'],
+  ])('rejects the wire `%s`', (line, message) => {
+    const text = withWire(line)
+    expect(messages(text, 'error')).toEqual([message])
+    expect(graphOf(text).sources.size).toBe(2)
+  })
+
+  it('lists the candidates for a rejected wire and gives its input no second diagnostic', () => {
+    const { diagnostics } = parseSpec(withWire('fusion.pose_gps: camera.left'))
+    const error = diagnostics.find((d) => d.severity === 'error')
+    expect(error?.detail).toBe('Candidates: odometry.pose, gps.pose')
+    expect(error?.node).toBe('fusion')
+    expect(diagnostics.filter((d) => d.message.includes('pose_gps') && d.severity === 'warning')).toEqual([])
+  })
+
+  it('treats an empty wire value as an open input', () => {
+    const text = withWire('fusion.pose_gps:')
+    expect(messages(text, 'error')).toEqual([])
+    expect(messages(text, 'warning')).toContain('`fusion` has no source for `pose_gps`.')
+  })
+
+  it('splits references at the first dot', () => {
+    const text = `
+nodes:
+  cam: { produces: [sensor_msgs.Image] }
+  view: { requires: { img: sensor_msgs.Image } }
+wires:
+  view.img: cam.sensor_msgs.Image
+`
+    expect(parseSpec(text).diagnostics).toEqual([])
+    expect(graphOf(text).sources.get(inputKey('view', 'img'))).toEqual({ node: 'cam', port: 'sensor_msgs.Image' })
+  })
+
+  it('rejects a dot in a node name', () => {
+    const text = 'nodes:\n  "a.b": { produces: [t] }\n  c: { produces: [t] }\n'
+    expect(messages(text)).toEqual(['A node name must not contain `.`.'])
+    expect([...graphOf(text).nodes.keys()]).toEqual(['c'])
+  })
+
+  it('rejects a duplicate port name', () => {
+    const text = 'nodes:\n  a: { produces: [t, t] }\n'
+    expect(messages(text, 'error')).toEqual(['`t` is listed twice.'])
+    expect(graphOf(text).nodes.get('a')?.produces).toEqual([{ name: 't', type: 't' }])
+  })
+
+  it('allows one name as input and output of a node', () => {
+    const text = 'nodes:\n  p: { produces: [t] }\n  n: { requires: [t], produces: [t] }\nwires:\n  n.t: p.t\n'
+    expect(parseSpec(text).diagnostics).toEqual([])
   })
 
   it('does not flag unused outputs or cycles', () => {
     const text = `
 nodes:
-  a: { requires: { y: b }, produces: [x, unused] }
-  b: { requires: { x: a }, produces: [y] }
+  a: { requires: [y], produces: [x, unused] }
+  b: { requires: [x], produces: [y] }
+wires:
+  a.y: b.y
+  b.x: a.x
 `
     expect(parseSpec(text).diagnostics).toEqual([])
   })
@@ -93,41 +180,20 @@ nodes:
   it('returns no graph for duplicate keys or a non-mapping document', () => {
     expect(parseSpec('nodes:\n  a:\n  a:\n').graph).toBeNull()
     expect(parseSpec('- a\n- b\n').graph).toBeNull()
-  })
-
-  it('rejects a source that is not a node, and still offers suggestions', () => {
-    const text = 'nodes:\n  p: { produces: [t] }\n  c: { requires: { t: nope } }\n'
-    expect(messages(text)).toEqual(['`nope` is not a node.'])
-    const graph = graphOf(text)
-    expect(graph.sources.size).toBe(0)
-    expect(deriveWires(graph)).toMatchObject([{ kind: 'suggestion', from: 'p', to: 'c', type: 't' }])
-  })
-
-  it('rejects a source that does not produce the type', () => {
-    const text = 'nodes:\n  p: { produces: [t] }\n  q: { produces: [u] }\n  c: { requires: { t: q } }\n'
-    expect(messages(text, 'error')).toEqual(['`q` does not produce `t`.'])
-    expect(parseSpec(text).diagnostics[0]?.detail).toBe('Candidates: p')
-  })
-
-  it('rejects a node feeding itself', () => {
-    const text = 'nodes:\n  f: { requires: { t: f }, produces: [t] }\n'
-    expect(messages(text)).toEqual(['`f` cannot be its own source for `t`.'])
-  })
-
-  it('rejects several producers for one input', () => {
-    const text = 'nodes:\n  p: { produces: [t] }\n  q: { produces: [t] }\n  c:\n    requires:\n      t: [p, q]\n'
-    expect(messages(text)).toEqual(['`t` lists several producers. An input takes exactly one.'])
-    expect(graphOf(text).sources.size).toBe(0)
+    expect(parseSpec(withWire('fusion.pose_odom: gps.pose')).graph).toBeNull()
   })
 
   it('reports wrong shapes without losing the rest of the spec', () => {
-    const text = 'nodes:\n  a: nonsense\n  b: { produces: t }\n  c: { produces: [t] }\nextra: 1\n'
+    const text =
+      'nodes:\n  a: nonsense\n  b: { produces: 5 }\n  c: { produces: { p: [x] } }\n  d: { produces: [t] }\nwires: [a]\nextra: 1\n'
     expect(messages(text)).toEqual([
       'A node is a mapping with `requires` and/or `produces`.',
-      '`produces` must be a list of type names.',
-      'Unknown section. Expected `types`, `nodes` or `layout`.',
+      '`produces` must be a list of types or a mapping of `name: type`.',
+      'A port is written `name: type`.',
+      '`wires` must be a mapping of `input: output`.',
+      'Unknown section. Expected `types`, `nodes`, `wires` or `layout`.',
     ])
-    expect([...graphOf(text).nodes.keys()]).toEqual(['a', 'b', 'c'])
+    expect([...graphOf(text).nodes.keys()]).toEqual(['a', 'b', 'c', 'd'])
   })
 
   it('warns about a colour that is not a hex value and falls back', () => {
@@ -143,34 +209,61 @@ nodes:
   })
 
   it('accepts names that would break a plain object', () => {
-    const text = 'nodes:\n  constructor: { produces: [__proto__] }\n  toString: { requires: { __proto__: constructor } }\n'
+    const text =
+      'nodes:\n  constructor: { produces: [__proto__] }\n  toString: { requires: [__proto__] }\nwires:\n  toString.__proto__: constructor.__proto__\n'
     const graph = graphOf(text)
     expect(parseSpec(text).diagnostics).toEqual([])
-    expect(graph.sources.get(inputKey('toString', '__proto__'))).toBe('constructor')
+    expect(graph.sources.get(inputKey('toString', '__proto__'))).toEqual({ node: 'constructor', port: '__proto__' })
+  })
+
+  it('reads an old-format document without failing', () => {
+    const text = 'nodes:\n  a: { produces: [pose] }\n  b: { requires: { pose: a } }\n'
+    expect(graphOf(text).nodes.get('b')?.requires).toEqual([{ name: 'pose', type: 'a' }])
   })
 })
 
 describe('wires', () => {
   it('draws one confirmed wire per connected input and a suggestion per candidate otherwise', () => {
-    const wires = deriveWires(graphOf(SPEC)).map((w) => `${w.kind}: ${w.from} -${w.type}-> ${w.to}`)
-    expect(wires).toEqual([
-      'confirmed: sensor -a-> combiner',
-      'suggestion: config -b-> combiner',
-      'suggestion: combiner -c-> sink',
+    const wires = deriveWires(graphOf(SPEC))
+    expect(wires.map((w) => w.id)).toEqual([
+      'confirmed|odometry.pose|fusion.pose_odom',
+      'suggestion|odometry.pose|fusion.pose_gps',
+      'suggestion|gps.pose|fusion.pose_gps',
+      'confirmed|camera.left|fusion.left_img',
     ])
+    expect(wires[1]).toMatchObject({
+      kind: 'suggestion',
+      from: { node: 'odometry', port: 'pose' },
+      to: { node: 'fusion', port: 'pose_gps' },
+      type: 'pose',
+    })
   })
 
-  it('suggests every producer while an input is open', () => {
-    const graph = graphOf(SPEC.replace('a: sensor', 'a:'))
-    const forA = deriveWires(graph).filter((w) => w.type === 'a')
-    expect(forA.map((w) => [w.kind, w.from])).toEqual([
-      ['suggestion', 'sensor'],
-      ['suggestion', 'backup'],
+  it('suggests every output of the type, several per node', () => {
+    const graph = graphOf(SPEC.replace('  fusion.left_img: camera.left\n', ''))
+    const forImage = deriveWires(graph).filter((w) => w.type === 'image')
+    expect(forImage.map((w) => [w.kind, refText(w.from)])).toEqual([
+      ['suggestion', 'camera.left'],
+      ['suggestion', 'camera.right'],
     ])
   })
 
   it('lists all compatible pairs for layout, whether confirmed or not', () => {
-    const pairs = possibleWires(graphOf(SPEC)).map((w) => `${w.from}>${w.to}`)
-    expect(pairs).toEqual(['sensor>combiner', 'backup>combiner', 'config>combiner', 'combiner>sink'])
+    const pairs = possibleWires(graphOf(SPEC)).map((w) => `${refText(w.from)}>${refText(w.to)}`)
+    expect(pairs).toEqual([
+      'odometry.pose>fusion.pose_odom',
+      'gps.pose>fusion.pose_odom',
+      'odometry.pose>fusion.pose_gps',
+      'gps.pose>fusion.pose_gps',
+      'camera.left>fusion.left_img',
+      'camera.right>fusion.left_img',
+    ])
+  })
+
+  it('changes the layout signature with the ports, not with the wires', () => {
+    const base = layoutSignature(graphOf(SPEC))
+    expect(layoutSignature(graphOf(SPEC.replace('pose_gps: pose', 'pose_b: pose')))).not.toBe(base)
+    expect(layoutSignature(graphOf(SPEC.replace('left_img: image', 'left_img: pose')))).not.toBe(base)
+    expect(layoutSignature(graphOf(withWire('fusion.pose_gps: gps.pose')))).toBe(base)
   })
 })

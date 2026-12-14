@@ -3,11 +3,23 @@ export interface XY {
   y: number
 }
 
+/** A port of a node. The type decides what it can be wired to; the name only tells ports apart. */
+export interface Port {
+  name: string
+  type: string
+}
+
+/** A port as wires refer to it. Written `node.port` in the spec. */
+export interface PortRef {
+  node: string
+  port: string
+}
+
 export interface GraphNode {
-  /** Types this node needs, in spec order. One input port each. */
-  requires: string[]
-  /** Types this node provides, in spec order. One output port each. */
-  produces: string[]
+  /** Inputs, in spec order. Names are unique among the inputs of a node. */
+  requires: Port[]
+  /** Outputs, in spec order. Names are unique among the outputs of a node. */
+  produces: Port[]
 }
 
 /**
@@ -18,27 +30,45 @@ export interface Graph {
   types: Map<string, { color: string }>
   nodes: Map<string, GraphNode>
   /**
-   * The confirmed producer of each input, keyed by `inputKey(node, type)`.
-   * An input takes exactly one producer; an output can feed any number of inputs.
+   * The output wired to each input, keyed by `inputKey(node, port)`.
+   * An input takes exactly one output; an output can feed any number of inputs.
    */
-  sources: Map<string, string>
+  sources: Map<string, PortRef>
   /** Saved node positions. Empty means the layout is fully automatic. */
   positions: Map<string, XY>
 }
 
 export interface WireRef {
-  from: string
-  to: string
+  /** The output it leaves from. */
+  from: PortRef
+  /** The input it arrives at. */
+  to: PortRef
   type: string
 }
 
 export interface Wire extends WireRef {
   id: string
-  /** `confirmed` is written in the spec; `suggestion` is a matching producer not chosen yet. */
+  /** `confirmed` is written in the spec; `suggestion` is a matching output not chosen yet. */
   kind: 'confirmed' | 'suggestion'
 }
 
-export const inputKey = (node: string, type: string) => `${node}\n${type}`
+export const inputKey = (node: string, port: string) => `${node}\n${port}`
+
+export const refText = (ref: PortRef) => `${ref.node}.${ref.port}`
+
+/**
+ * Reads `node.port`. The first dot separates the two, so a port name may
+ * contain dots and a node name may not. Null when either part is missing.
+ */
+export function parseRef(text: string): PortRef | null {
+  const dot = text.indexOf('.')
+  if (dot <= 0 || dot === text.length - 1) return null
+  return { node: text.slice(0, dot), port: text.slice(dot + 1) }
+}
+
+export function findPort(graph: Graph, ref: PortRef, side: 'requires' | 'produces'): Port | undefined {
+  return graph.nodes.get(ref.node)?.[side].find((port) => port.name === ref.port)
+}
 
 export const emptyGraph = (): Graph => ({
   types: new Map(),
@@ -47,11 +77,14 @@ export const emptyGraph = (): Graph => ({
   positions: new Map(),
 })
 
-/** Nodes that could feed `type` into `node`: every other node that produces it. */
-export function candidatesFor(graph: Graph, node: string, type: string): string[] {
-  const result: string[] = []
+/** Outputs that could feed an input of `type` on `node`: every output of that type on another node. */
+export function candidatesFor(graph: Graph, node: string, type: string): PortRef[] {
+  const result: PortRef[] = []
   for (const [name, def] of graph.nodes) {
-    if (name !== node && def.produces.includes(type)) result.push(name)
+    if (name === node) continue
+    for (const port of def.produces) {
+      if (port.type === type) result.push({ node: name, port: port.name })
+    }
   }
   return result
 }
@@ -60,12 +93,13 @@ export function candidatesFor(graph: Graph, node: string, type: string): string[
 export function deriveWires(graph: Graph): Wire[] {
   const wires: Wire[] = []
   for (const [node, def] of graph.nodes) {
-    for (const type of def.requires) {
-      const source = graph.sources.get(inputKey(node, type))
+    for (const input of def.requires) {
+      const to = { node, port: input.name }
+      const source = graph.sources.get(inputKey(node, input.name))
       const kind = source === undefined ? 'suggestion' : 'confirmed'
-      const froms = source === undefined ? candidatesFor(graph, node, type) : [source]
+      const froms = source === undefined ? candidatesFor(graph, node, input.type) : [source]
       for (const from of froms) {
-        wires.push({ id: `${kind}|${from}|${node}|${type}`, kind, from, to: node, type })
+        wires.push({ id: `${kind}|${refText(from)}|${refText(to)}`, kind, from, to, type: input.type })
       }
     }
   }
@@ -73,14 +107,16 @@ export function deriveWires(graph: Graph): Wire[] {
 }
 
 /**
- * Every type-compatible producer/consumer pair, confirmed or not. The layout
+ * Every type-compatible output/input pair, confirmed or not. The layout
  * uses these so that confirming or removing a wire never moves the nodes.
  */
 export function possibleWires(graph: Graph): WireRef[] {
   const wires: WireRef[] = []
   for (const [node, def] of graph.nodes) {
-    for (const type of def.requires) {
-      for (const from of candidatesFor(graph, node, type)) wires.push({ from, to: node, type })
+    for (const input of def.requires) {
+      for (const from of candidatesFor(graph, node, input.type)) {
+        wires.push({ from, to: { node, port: input.name }, type: input.type })
+      }
     }
   }
   return wires
