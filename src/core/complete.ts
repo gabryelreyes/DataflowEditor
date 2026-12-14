@@ -1,4 +1,4 @@
-import { candidatesFor, type Graph } from './model'
+import { candidatesFor, findPort, inputKey, parseRef, refText, type Graph } from './model'
 import { formatName } from './yaml-util'
 
 export interface Suggestion {
@@ -7,7 +7,7 @@ export interface Suggestion {
   detail?: string
   /** Text to insert. `${}` marks where the cursor goes; a tab is one indent level. */
   insert: string
-  /** Offer the next completion right away (after inserting `type: `, the producers follow). */
+  /** Offer the next completion right away (after inserting `input: `, the outputs follow). */
   chain?: boolean
 }
 
@@ -34,14 +34,14 @@ const KEY_LINE = /^(\s*)(?:- )?(?:"([^"]*)"|'([^']*)'|([^\s:#"'][^:#]*?))\s*:(?:
 
 /**
  * What can be written at `offset`, given the nodes and types the spec already
- * has: section and key names, type names, and for `type:` under `requires` the
- * nodes that produce that type.
+ * has: section and key names, type names for ports, and under `wires` the
+ * inputs that have no wire yet and the outputs that fit each of them.
  */
 export function completeAt(text: string, offset: number, graph: Graph): SuggestionList | null {
   const cursor = locate(text, offset)
   if (!cursor) return null
   const { path, slot, inline, word } = cursor
-  const [section, name, part, input] = path
+  const [section, name, part] = path
   const from = offset - word.length
   const list = (options: Suggestion[], eager = false): SuggestionList | null =>
     options.length > 0 ? { from, options, eager } : null
@@ -51,6 +51,7 @@ export function completeAt(text: string, offset: number, graph: Graph): Suggesti
       [
         { label: 'nodes', detail: 'section', insert: 'nodes:\n\t${}' },
         { label: 'types', detail: 'section', insert: 'types:\n\t${}' },
+        { label: 'wires', detail: 'section', insert: 'wires:\n\t${}' },
       ].filter((option) => !new RegExp(`^${option.label}\\s*:`, 'm').test(text)),
     )
   }
@@ -70,8 +71,35 @@ export function completeAt(text: string, offset: number, graph: Graph): Suggesti
     return null
   }
 
+  if (section === 'wires') {
+    if (path.length === 1 && slot === 'key') {
+      const open: Suggestion[] = []
+      for (const [node, def] of graph.nodes) {
+        for (const input of def.requires) {
+          if (graph.sources.has(inputKey(node, input.name))) continue
+          const ref = refText({ node, port: input.name })
+          open.push({ label: ref, detail: input.type, insert: `${formatName(ref)}: `, chain: true })
+        }
+      }
+      return list(open)
+    }
+    if (path.length === 2 && slot === 'value' && name !== undefined) {
+      const to = parseRef(name)
+      const input = to ? findPort(graph, to, 'requires') : undefined
+      if (!to || !input) return null
+      return list(
+        candidatesFor(graph, to.node, input.type).map((from) => ({
+          label: refText(from),
+          detail: input.type,
+          insert: formatName(refText(from)),
+        })),
+        true,
+      )
+    }
+    return null
+  }
+
   if (section !== 'nodes' || name === undefined) return null
-  const node = graph.nodes.get(name)
 
   if (path.length === 2 && slot === 'key') {
     return list([
@@ -80,32 +108,16 @@ export function completeAt(text: string, offset: number, graph: Graph): Suggesti
     ])
   }
 
-  if (path.length === 3 && part === 'produces' && slot !== 'key') {
-    const taken = new Set(node?.produces)
-    return list(typeNames(graph, taken).map((type) => ({ label: type, detail: 'type', insert: formatName(type) })))
-  }
+  if (part !== 'requires' && part !== 'produces') return null
+  const asTypes = (taken: Set<string>): Suggestion[] =>
+    typeNames(graph, taken).map((type) => ({ label: type, detail: 'type', insert: formatName(type) }))
 
-  if (path.length === 3 && part === 'requires') {
-    const taken = new Set(node?.requires)
-    return list(
-      typeNames(graph, taken).map((type) =>
-        slot === 'key'
-          ? { label: type, detail: 'type', insert: `${formatName(type)}: `, chain: true }
-          : { label: type, detail: 'type', insert: formatName(type) },
-      ),
-    )
+  // In a list each port is named after its type, so a type can be listed once.
+  if (path.length === 3 && slot === 'item') {
+    return list(asTypes(new Set(graph.nodes.get(name)?.[part].map((port) => port.name))))
   }
-
-  if (path.length === 4 && part === 'requires' && input !== undefined && slot === 'value') {
-    return list(
-      candidatesFor(graph, name, input).map((producer) => ({
-        label: producer,
-        detail: `produces ${input}`,
-        insert: formatName(producer),
-      })),
-      true,
-    )
-  }
+  // `name: type` in a mapping. The name before it is the user's to invent.
+  if (path.length === 4 && slot === 'value') return list(asTypes(new Set()), true)
 
   return null
 }

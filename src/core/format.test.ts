@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { SAMPLE_YAML, STARTER_YAML } from '../sample'
 import { HELP_TOPICS } from '../syntax-help'
-import { setSource, writeLayout } from './edit'
+import { deleteSelection, setSource, writeLayout } from './edit'
 import { formatSpec } from './format'
 import { parseSpec } from './parse'
 
@@ -88,10 +88,15 @@ describe('formatSpec', () => {
   })
 
   it('what the canvas writes is already formatted', () => {
-    const wired = setSource(CLEAN, { from: 'imu', to: 'odometry', type: 'imu_data' })!
-    const listed = setSource(wired, { from: 'gps', to: 'lister', type: 'b' })
-    expect(listed).toBeNull() // gps does not produce b; nothing written
+    const wired = setSource(CLEAN, {
+      from: { node: 'imu', port: 'imu_data' },
+      to: { node: 'odometry', port: 'imu_data' },
+    })!
+    expect(wired).toContain('\nwires:\n  odometry.imu_data: imu.imu_data\n')
+    expect(formatSpec(wired)).toBe(wired)
     const placed = writeLayout(wired, new Map([['imu', { x: 1, y: 2 }]]))!
     expect(formatSpec(placed)).toBe(placed)
+    const smaller = deleteSelection(placed, { nodes: ['gps', 'lister'], inputs: [] })!
+    expect(formatSpec(smaller)).toBe(smaller)
   })
 })

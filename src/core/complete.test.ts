@@ -5,15 +5,20 @@ import { parseSpec } from './parse'
 const BASE = `types:
   image: { color: "#4fc3f7" }
 nodes:
-  camera: { produces: [image] }
-  webcam: { produces: [image] }
-  settings: { produces: [config] }
-  detector:
-    requires:
-      image: camera
-    produces: [objects]
+  camera: { produces: { left: image, right: image } }
+  odometry: { produces: [pose] }
+  gps: { produces: [pose] }
+  fusion:
+    requires: { pose_odom: pose, pose_gps: pose, left_img: image, map: }
+    produces: [pose]
+wires:
+  fusion.pose_odom: odometry.pose
 `
 const graph = parseSpec(BASE).graph!
+const TYPES = ['image', 'pose', 'map']
+
+/** BASE with more lines at the end of the `nodes` section. */
+const withNode = (lines: string) => BASE.replace('wires:', `${lines}\nwires:`)
 
 /** Completions at the `|` marker in `text`, as labels. */
 function at(text: string) {
@@ -29,79 +34,86 @@ function at(text: string) {
 }
 
 describe('completeAt', () => {
-  it('offers the producers of a type after `type:` under requires', () => {
-    const result = at(`${BASE}  viewer:\n    requires:\n      image: |`)
-    expect(result?.labels).toEqual(['camera', 'webcam'])
-    expect(result?.eager).toBe(true)
-    expect(result?.options[0]?.detail).toBe('produces image')
-  })
-
-  it('narrows to the word being typed', () => {
-    const result = at(`${BASE}  viewer:\n    requires:\n      image: web|`)
-    expect(result?.word).toBe('web')
-    expect(result?.labels).toEqual(['camera', 'webcam']) // the editor filters by the word
-  })
-
-  it('never offers a node as its own source', () => {
-    const own = parseSpec('nodes:\n  a: { produces: [t] }\n  b: { requires: [t], produces: [t] }\n').graph!
-    const text = 'nodes:\n  b:\n    requires:\n      t: '
-    expect(completeAt(text, text.length, own)?.options.map((o) => o.label)).toEqual(['a'])
-  })
-
-  it('offers producers inside a one-line node', () => {
-    expect(at(`${BASE}  viewer: { requires: { image: | } }`)?.labels).toEqual(['camera', 'webcam'])
-    expect(at(`${BASE}  viewer: { requires: { config: s| }, produces: [x] }`)?.labels).toEqual(['settings'])
-  })
-
-  it('offers type names as keys under requires, then chains to the producer', () => {
-    const result = at(`${BASE}  viewer:\n    requires:\n      |`)
-    expect(result?.labels).toEqual(['image', 'config', 'objects'])
-    expect(result?.options[0]).toMatchObject({ insert: 'image: ', chain: true })
+  it('offers the inputs without a wire as keys under wires, then chains to the output', () => {
+    const result = at(`${BASE}  |`)
+    expect(result?.labels).toEqual(['fusion.pose_gps', 'fusion.left_img', 'fusion.map'])
+    expect(result?.options[0]).toMatchObject({ insert: 'fusion.pose_gps: ', chain: true, detail: 'pose' })
     expect(result?.eager).toBe(false)
   })
 
-  it('leaves out types the node already has', () => {
-    expect(at(BASE.replace('image: camera\n', 'image: camera\n      |\n'))?.labels).toEqual(['config', 'objects'])
-    expect(at(BASE.replace('produces: [objects]', 'produces: [objects, |]'))?.labels).toEqual(['image', 'config'])
+  it('offers the outputs of the input’s type after the key, several per node', () => {
+    const result = at(`${BASE}  fusion.pose_gps: |`)
+    expect(result?.labels).toEqual(['odometry.pose', 'gps.pose']) // never fusion.pose itself
+    expect(result?.eager).toBe(true)
+    expect(result?.options[0]).toMatchObject({ insert: 'odometry.pose', detail: 'pose' })
+    expect(at(`${BASE}  fusion.left_img: |`)?.labels).toEqual(['camera.left', 'camera.right'])
+  })
+
+  it('narrows to the word being typed', () => {
+    const result = at(`${BASE}  fusion.pose_gps: g|`)
+    expect(result?.word).toBe('g')
+    expect(result?.labels).toEqual(['odometry.pose', 'gps.pose']) // the editor filters by the word
+  })
+
+  it('offers outputs inside a one-line wires section', () => {
+    const inline = BASE.replace(/wires:[^]*$/, 'wires: { fusion.pose_gps: |')
+    expect(at(inline)?.labels).toEqual(['odometry.pose', 'gps.pose'])
   })
 
   it('offers type names in lists, one-line or one per line', () => {
-    expect(at(`${BASE}  viewer: { produces: [|] }`)?.labels).toEqual(['image', 'config', 'objects'])
-    expect(at(`${BASE}  viewer:\n    requires: [image, co|`)?.word).toBe('co')
-    expect(at(`${BASE}  viewer:\n    requires:\n      - |`)?.labels).toEqual(['image', 'config', 'objects'])
-    expect(at(`${BASE}  viewer:\n    requires:\n    - im|`)?.labels).toEqual(['image', 'config', 'objects'])
+    expect(at(withNode('  viewer: { produces: [|] }'))?.labels).toEqual(TYPES)
+    expect(at(withNode('  viewer:\n    requires: [image, po|'))?.word).toBe('po')
+    expect(at(withNode('  viewer:\n    requires:\n      - |'))?.labels).toEqual(TYPES)
+    expect(at(withNode('  viewer:\n    requires:\n    - im|'))?.labels).toEqual(TYPES)
+  })
+
+  it('leaves out types the list already has', () => {
+    expect(at(BASE.replace('produces: [pose]\nwires', 'produces: [pose, |]\nwires'))?.labels).toEqual(['image', 'map'])
+  })
+
+  it('offers type names after a port name', () => {
+    const block = at(withNode('  viewer:\n    requires:\n      front: |'))
+    expect(block?.labels).toEqual(TYPES)
+    expect(block?.eager).toBe(true)
+    expect(at(withNode('  viewer: { produces: { out: po| } }'))?.labels).toEqual(TYPES)
   })
 
   it('offers requires and produces inside a node', () => {
-    const block = at(`${BASE}  viewer:\n    |`)
+    const block = at(withNode('  viewer:\n    |'))
     expect(block?.labels).toEqual(['requires', 'produces'])
     expect(block?.options[0]?.insert).toBe('requires:\n\t${}')
-    const inline = at(`${BASE}  viewer: { re|`)
+    const inline = at(withNode('  viewer: { re|'))
     expect(inline?.options[0]?.insert).toBe('requires: { ${} }')
   })
 
   it('offers the sections that are missing at the top level', () => {
-    expect(at('|')?.labels).toEqual(['nodes', 'types'])
+    expect(at('|')?.labels).toEqual(['nodes', 'types', 'wires'])
+    expect(at('|')?.options[2]?.insert).toBe('wires:\n\t${}')
     expect(at(`${BASE}|`)).toBeNull()
-    expect(at('nodes:\n  a:\nty|')?.labels).toEqual(['types'])
+    expect(at('nodes:\n  a:\nwi|')?.labels).toEqual(['types', 'wires'])
   })
 
   it('offers undeclared types and `color` in the types section', () => {
-    expect(at(BASE.replace('nodes:', '  |\nnodes:'))?.labels).toEqual(['config', 'objects'])
+    expect(at(BASE.replace('nodes:', '  |\nnodes:'))?.labels).toEqual(['pose', 'map'])
     expect(at(BASE.replace('{ color: "#4fc3f7" }', '{ |'))?.labels).toEqual(['color'])
   })
 
   it('stays quiet where there is nothing useful to offer', () => {
-    expect(at(`${BASE}  new_no|`)).toBeNull() // a new node name
-    expect(at(`${BASE}  viewer:\n    requires:\n      image: camera # because |`)).toBeNull() // comment
+    expect(at(withNode('  new_no|'))).toBeNull() // a new node name
+    expect(at(withNode('  viewer:\n    requires:\n      |'))).toBeNull() // a new port name
+    expect(at(withNode('  viewer: { requires: { fr|'))).toBeNull() // a new port name
+    expect(at(`${BASE}  fusion.pose_gps: gps.pose # because |`)).toBeNull() // comment
     expect(at(BASE.replace('"#4fc3f7"', '"#4f|c3f7"'))).toBeNull() // colour value
-    expect(at(`${BASE}  viewer:\n    requires:\n      nothing: |`)).toBeNull() // no producer exists
+    expect(at(`${BASE}  fusion.map: |`)).toBeNull() // nothing produces the type
+    expect(at(`${BASE}  nowhere.x: |`)).toBeNull() // not an input
     expect(at(`${BASE}layout:\n  cam|`)).toBeNull()
   })
 
   it('quotes names that need it', () => {
-    const quoted = parseSpec('nodes:\n  "front camera": { produces: [t] }\n  v: { requires: [t] }\n').graph!
-    const text = 'nodes:\n  v:\n    requires:\n      t: '
-    expect(completeAt(text, text.length, quoted)?.options[0]?.insert).toBe('"front camera"')
+    const text = 'nodes:\n  "front camera": { produces: [t] }\n  "my view": { requires: [t] }\nwires:\n  '
+    const quoted = parseSpec(text).graph!
+    expect(completeAt(text, text.length, quoted)?.options[0]?.insert).toBe('"my view.t": ')
+    const value = `${text}"my view.t": `
+    expect(completeAt(value, value.length, quoted)?.options[0]?.insert).toBe('"front camera.t"')
   })
 })
