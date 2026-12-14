@@ -9,9 +9,9 @@ import {
 } from '@xyflow/react'
 import { useState } from 'react'
 import { FALLBACK_COLOR } from '../core/colors'
-import type { Wire } from '../core/model'
+import { findPort, refText, type Wire } from '../core/model'
 import { useGraph } from '../graph-context'
-import { handleType } from '../handles'
+import { handlePort } from '../handles'
 
 export type WireEdgeData = { wire: Wire; color: string }
 export type WireEdgeType = Edge<WireEdgeData, 'wire'>
@@ -47,7 +47,7 @@ export function WireEdge(props: EdgeProps<WireEdgeType>) {
       <EdgeLabelRenderer>
         {wire.kind === 'suggestion' && hovered && !dragging && (
           <div className="wire-label wire-label--hint" style={labelStyle}>
-            Click to use <b>{wire.from}</b> as source of <b>{wire.type}</b>
+            Click to use <b>{refText(wire.from)}</b> as source of <b>{refText(wire.to)}</b>
           </div>
         )}
         {wire.kind === 'confirmed' && selected && (
@@ -55,7 +55,7 @@ export function WireEdge(props: EdgeProps<WireEdgeType>) {
             type="button"
             className="wire-label wire-label--action nodrag nopan"
             style={labelStyle}
-            onClick={() => disconnect(wire)}
+            onClick={() => disconnect(wire.to)}
           >
             ✕ Disconnect
           </button>
@@ -73,6 +73,7 @@ export function DragWire({
   toY,
   fromPosition,
   toPosition,
+  fromNode,
   fromHandle,
   connectionStatus,
 }: ConnectionLineComponentProps) {
@@ -85,13 +86,15 @@ export function DragWire({
     targetY: toY,
     targetPosition: toPosition,
   })
-  const type = handleType(fromHandle.id)
+  const port = handlePort(fromHandle.id)
+  const side = fromHandle.type === 'target' ? 'requires' : 'produces'
+  const type = port === null ? undefined : findPort(graph, { node: fromNode.id, port }, side)?.type
   return (
     <path
       className={`drag-wire${connectionStatus === 'invalid' ? ' is-invalid' : ''}`}
       d={path}
       fill="none"
-      stroke={(type && graph.types.get(type)?.color) || FALLBACK_COLOR}
+      stroke={(type !== undefined && graph.types.get(type)?.color) || FALLBACK_COLOR}
     />
   )
 }

@@ -10,6 +10,7 @@ import {
   useReactFlow,
   type Connection,
   type Node,
+  type OnBeforeDelete,
   type OnEdgesChange,
   type ReactFlowInstance,
 } from '@xyflow/react'
@@ -17,13 +18,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FALLBACK_COLOR } from '../core/colors'
 import {
   deriveWires,
+  findPort,
   layoutSignature,
   possibleWires,
   type Graph,
   type XY,
 } from '../core/model'
 import { useGraph } from '../graph-context'
-import { handleType, inHandle, outHandle, UNPLACED } from '../handles'
+import { handlePort, inHandle, outHandle, UNPLACED } from '../handles'
 import { layoutGraph, type LayoutNode, type LayoutPort } from '../layout'
 import { PortNode } from './PortNode'
 import { DragWire, WireEdge, type WireEdgeType } from './WireEdge'
@@ -37,11 +39,6 @@ const LAYOUT_DELAY_MS = 250
 const nodeTypes = { port: PortNode }
 const edgeTypes = { wire: WireEdge }
 
-const isValidConnection = (c: WireEdgeType | Connection) =>
-  c.source !== c.target &&
-  handleType(c.sourceHandle) !== null &&
-  handleType(c.sourceHandle) === handleType(c.targetHandle)
-
 interface CanvasProps {
   /** The text currently has errors, so the canvas shows the last valid version and takes no edits. */
   readOnly: boolean
@@ -50,7 +47,7 @@ interface CanvasProps {
 }
 
 export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps) {
-  const { graph, focusType, setFocusType, connect, disconnect } = useGraph()
+  const { graph, focusType, setFocusType, connect, remove } = useGraph()
   const flow = useReactFlow()
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
   const [selectedWires, setSelectedWires] = useState<ReadonlySet<string>>(new Set())
@@ -63,7 +60,6 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
   }
 
   const wires = useMemo(() => deriveWires(graph), [graph])
-  const wireById = useMemo(() => new Map(wires.map((w) => [w.id, w])), [wires])
 
   const unplacedKey = nodes
     .filter((node) => node.className === UNPLACED)
@@ -77,13 +73,13 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
       return {
         id: wire.id,
         type: 'wire',
-        source: wire.from,
-        target: wire.to,
-        sourceHandle: outHandle(wire.type),
-        targetHandle: inHandle(wire.type),
+        source: wire.from.node,
+        target: wire.to.node,
+        sourceHandle: outHandle(wire.from.port),
+        targetHandle: inHandle(wire.to.port),
         data: { wire, color: graph.types.get(wire.type)?.color ?? FALLBACK_COLOR },
         className: `wire wire--${wire.kind}${dimmed ? ' is-dimmed' : ''}`,
-        hidden: unplaced.has(wire.from) || unplaced.has(wire.to),
+        hidden: unplaced.has(wire.from.node) || unplaced.has(wire.to.node),
         selected: confirmed && selectedWires.has(wire.id),
         selectable: confirmed,
         deletable: confirmed && !readOnly,
@@ -105,12 +101,34 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
           return next
         })
       }
-      for (const change of changes.getByType('remove')) {
-        const wire = wireById.get(change.id)
-        if (wire?.kind === 'confirmed') disconnect(wire)
-      }
     },
-    [wireById, disconnect],
+    [],
+  )
+
+  // Deleting is a change to the spec, which then comes back as a new graph.
+  // Answering "no" keeps React Flow from removing anything on its own.
+  const onBeforeDelete = useCallback<OnBeforeDelete<Node, WireEdgeType>>(
+    ({ nodes: doomed, edges: cut }) => {
+      const inputs = cut.flatMap((edge) => (edge.data?.wire.kind === 'confirmed' ? [edge.data.wire.to] : []))
+      if (!readOnly && doomed.length + inputs.length > 0) {
+        remove({ nodes: doomed.map((node) => node.id), inputs })
+      }
+      return Promise.resolve(false)
+    },
+    [readOnly, remove],
+  )
+
+  /** A wire may join an output and an input of the same type on two different nodes. */
+  const isValidConnection = useCallback(
+    (c: WireEdgeType | Connection) => {
+      const from = handlePort(c.sourceHandle)
+      const to = handlePort(c.targetHandle)
+      if (c.source === c.target || from === null || to === null) return false
+      const output = findPort(graph, { node: c.source, port: from }, 'produces')
+      const input = findPort(graph, { node: c.target, port: to }, 'requires')
+      return output !== undefined && input !== undefined && output.type === input.type
+    },
+    [graph],
   )
 
   const onEdgeClick = useCallback(
@@ -123,8 +141,11 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
 
   const onConnect = useCallback(
     (c: Connection) => {
-      const type = handleType(c.sourceHandle)
-      if (type) connect({ from: c.source, to: c.target, type })
+      const from = handlePort(c.sourceHandle)
+      const to = handlePort(c.targetHandle)
+      if (from !== null && to !== null) {
+        connect({ from: { node: c.source, port: from }, to: { node: c.target, port: to } })
+      }
     },
     [connect],
   )
@@ -231,6 +252,7 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
       onEdgesChange={onEdgesChange}
       onEdgeClick={onEdgeClick}
       onConnect={onConnect}
+      onBeforeDelete={onBeforeDelete}
       onNodeDragStart={(_event, _node, dragged) => rememberStart(dragged)}
       onNodeDragStop={(_event, _node, dragged) => savePositions(dragged)}
       onSelectionDragStart={(_event, dragged) => rememberStart(dragged)}
@@ -296,7 +318,7 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
           </span>
           <span>drag from port to port to connect</span>
           <span>
-            select a wire, then <kbd>Del</kbd> to remove
+            select a node or wire, then <kbd>Del</kbd> to remove
           </span>
         </Panel>
       )}
@@ -351,8 +373,8 @@ function toLayoutEdges(graph: Graph, sizes: LayoutNode[]) {
   return possibleWires(graph)
     .map((wire, index) => ({
       id: `e${index}`,
-      fromPort: portId(wire.from, outHandle(wire.type)),
-      toPort: portId(wire.to, inHandle(wire.type)),
+      fromPort: portId(wire.from.node, outHandle(wire.from.port)),
+      toPort: portId(wire.to.node, inHandle(wire.to.port)),
     }))
     .filter((edge) => known.has(edge.fromPort) && known.has(edge.toPort))
 }

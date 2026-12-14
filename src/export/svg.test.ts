@@ -66,6 +66,22 @@ describe('renderSvg', () => {
     expect(svg).toContain('>1</text>')
   })
 
+  it('draws the type of a named port after its name, dimmer', () => {
+    const named = node('fusion', 0, 0, 'in')
+    const port = named.ports[0]!
+    port.label = { x: 14, y: 42, width: 62, height: 16, text: 'pose_odom' }
+    port.type = { x: 83, y: 42, width: 28, height: 16, text: 'pose' }
+    const { svg } = renderSvg(scene({ nodes: [named], wires: [] }))
+    expect(svg).toMatch(/<text x="14"[^>]*fill="#c3c9d6"[^>]*>pose_odom<\/text>/)
+    expect(svg).toMatch(/<text x="83"[^>]*fill="#8f97a8"[^>]*>pose<\/text>/)
+  })
+
+  it('draws one text for a port named after its type', () => {
+    const { svg } = renderSvg(scene({ nodes: [node('odometry', 0, 0, 'out')], wires: [] }))
+    expect(svg.match(/>pose<\/text>/g)).toHaveLength(1)
+    expect(svg).not.toContain('#8f97a8')
+  })
+
   it('pins text to the width it had on the canvas', () => {
     const { svg } = renderSvg(scene())
     expect(svg).toContain('textLength="60" lengthAdjust="spacingAndGlyphs" font-weight="600"')

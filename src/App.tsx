@@ -4,9 +4,9 @@ import { Canvas } from './components/Canvas'
 import type { CodeEditorHandle } from './components/CodeEditor'
 import { SplitPane } from './components/SplitPane'
 import { TextPane } from './components/TextPane'
-import { clearLayout, clearSource, setSource, writeLayout } from './core/edit'
+import { clearLayout, clearSource, deleteSelection, setSource, writeLayout, type Selection } from './core/edit'
 import { formatSpec } from './core/format'
-import type { WireRef, XY } from './core/model'
+import type { PortRef, WireRef, XY } from './core/model'
 import type { Diagnostic } from './core/parse'
 import { exportImage, type ImageFormat } from './export/export'
 import { GraphContext, type GraphContextValue } from './graph-context'
@@ -20,8 +20,15 @@ export function App() {
   const [showText, setShowText] = useState(true)
   const editor = useRef<CodeEditorHandle>(null)
 
-  const connect = useCallback((wire: WireRef) => edit((text) => setSource(text, wire)), [edit])
-  const disconnect = useCallback((wire: WireRef) => edit((text) => clearSource(text, wire)), [edit])
+  const connect = useCallback(
+    (wire: Pick<WireRef, 'from' | 'to'>) => edit((text) => setSource(text, wire)),
+    [edit],
+  )
+  const disconnect = useCallback((input: PortRef) => edit((text) => clearSource(text, input)), [edit])
+  const remove = useCallback(
+    (selection: Selection) => edit((text) => deleteSelection(text, selection)),
+    [edit],
+  )
   const savePositions = useCallback(
     (positions: Map<string, XY>) => edit((text) => writeLayout(text, positions)),
     [edit],
@@ -33,8 +40,8 @@ export function App() {
   )
 
   const graph = useMemo<GraphContextValue>(
-    () => ({ graph: state.graph, focusType, setFocusType, connect, disconnect }),
-    [state.graph, focusType, connect, disconnect],
+    () => ({ graph: state.graph, focusType, setFocusType, connect, disconnect, remove }),
+    [state.graph, focusType, connect, disconnect, remove],
   )
 
   const openDiagnostic = useCallback(

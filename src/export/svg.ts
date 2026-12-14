@@ -27,6 +27,8 @@ export interface ScenePort {
   /** Centre of the port dot. */
   dot: XY
   label: SceneText
+  /** The type, shown next to the name when the two differ. */
+  type?: SceneText
   /** The note next to an input that is not wired, such as "2 options". */
   tag?: SceneText
 }
@@ -71,6 +73,7 @@ const NODE_BORDER = '#3b4252'
 const NODE_RADIUS = 7
 const TEXT = '#d9dde5'
 const LABEL = '#c3c9d6'
+const MUTED = '#8f97a8'
 const WARN = '#f2b544'
 const DANGER = '#ff7272'
 const DOT_RADIUS = 5.5
@@ -156,7 +159,9 @@ function drawNode(node: SceneNode): string {
 }
 
 function drawPort(port: ScenePort): string {
-  const parts = [drawText(port.label, port.side === 'in' ? 'start' : 'end', `fill="${LABEL}"`)]
+  const anchor = port.side === 'in' ? 'start' : 'end'
+  const parts = [drawText(port.label, anchor, `fill="${LABEL}"`)]
+  if (port.type) parts.push(drawText(port.type, anchor, `fill="${MUTED}"`))
 
   if (port.tag) {
     const tag = port.tag

@@ -7,13 +7,15 @@ import {
 } from '@xyflow/react'
 import { useEffect, type CSSProperties } from 'react'
 import { FALLBACK_COLOR } from '../core/colors'
-import { candidatesFor, inputKey, type Graph } from '../core/model'
+import { candidatesFor, findPort, inputKey, type Graph, type Port } from '../core/model'
 import { useGraph } from '../graph-context'
-import { handleType, inHandle, outHandle } from '../handles'
+import { handlePort, inHandle, outHandle } from '../handles'
 
+/** The port a wire is being dragged from. */
 interface DragOrigin {
   node: string
   direction: 'source' | 'target'
+  port: string | null
   type: string | null
 }
 
@@ -22,17 +24,28 @@ function dragClass(
   origin: DragOrigin | null,
   node: string,
   direction: 'source' | 'target',
-  type: string,
+  port: Port,
 ): string {
   if (!origin) return ''
-  if (origin.node === node && origin.direction === direction && origin.type === type) return ''
+  if (origin.node === node && origin.direction === direction && origin.port === port.name) return ''
   const compatible =
-    origin.node !== node && origin.direction !== direction && origin.type === type
+    origin.node !== node && origin.direction !== direction && origin.type === port.type
   return compatible ? ' is-compatible' : ' is-incompatible'
 }
 
 const portStyle = (graph: Graph, type: string) =>
   ({ '--port-color': graph.types.get(type)?.color ?? FALLBACK_COLOR }) as CSSProperties
+
+/** The name of a port, and its type next to it when the two differ. */
+function PortLabel({ port }: { port: Port }) {
+  const name = <span className="port__label">{port.name}</span>
+  return port.name === port.type ? name : (
+    <>
+      {name}
+      <span className="port__type">{port.type}</span>
+    </>
+  )
+}
 
 export function PortNode({ id, selected }: NodeProps) {
   const { graph, focusType } = useGraph()
@@ -44,12 +57,12 @@ export function PortNode({ id, selected }: NodeProps) {
   )
   let origin: DragOrigin | null = null
   if (originKey) {
-    const [direction, handleId, node = ''] = originKey.split('\n')
-    origin = {
-      node,
-      direction: direction === 'target' ? 'target' : 'source',
-      type: handleType(handleId),
-    }
+    const [kind, handleId, node = ''] = originKey.split('\n')
+    const direction = kind === 'target' ? 'target' : 'source'
+    const port = handlePort(handleId)
+    const side = direction === 'target' ? 'requires' : 'produces'
+    const type = port === null ? null : (findPort(graph, { node, port }, side)?.type ?? null)
+    origin = { node, direction, port, type }
   }
 
   // React Flow only re-reads port positions when a node changes size, which a
@@ -60,10 +73,10 @@ export function PortNode({ id, selected }: NodeProps) {
 
   if (!def) return null
 
-  const inputs = def.requires.map((type) => {
-    const connected = graph.sources.has(inputKey(id, type))
-    const candidates = connected ? 0 : candidatesFor(graph, id, type).length
-    return { type, connected, candidates }
+  const inputs = def.requires.map((port) => {
+    const connected = graph.sources.has(inputKey(id, port.name))
+    const candidates = connected ? 0 : candidatesFor(graph, id, port.type).length
+    return { port, connected, candidates }
   })
   const openCount = inputs.filter((input) => !input.connected).length
   const dim = (type: string) => (focusType && focusType !== type ? ' is-dimmed' : '')
@@ -85,16 +98,16 @@ export function PortNode({ id, selected }: NodeProps) {
       {inputs.length + def.produces.length > 0 && (
         <div className="pnode__ports">
           <ul className="pnode__col pnode__col--in">
-            {inputs.map(({ type, connected, candidates }) => {
+            {inputs.map(({ port, connected, candidates }) => {
               const state = connected ? 'connected' : candidates > 0 ? 'open' : 'orphan'
               return (
                 <li
-                  key={type}
-                  className={`port port--in port--${state}${dim(type)}${dragClass(origin, id, 'target', type)}`}
-                  style={portStyle(graph, type)}
+                  key={port.name}
+                  className={`port port--in port--${state}${dim(port.type)}${dragClass(origin, id, 'target', port)}`}
+                  style={portStyle(graph, port.type)}
                 >
-                  <Handle type="target" position={Position.Left} id={inHandle(type)} />
-                  <span className="port__label">{type}</span>
+                  <Handle type="target" position={Position.Left} id={inHandle(port.name)} />
+                  <PortLabel port={port} />
                   {state === 'open' && (
                     <span className="port__tag port__tag--open">
                       {candidates === 1 ? 'confirm' : `${candidates} options`}
@@ -109,14 +122,14 @@ export function PortNode({ id, selected }: NodeProps) {
           </ul>
 
           <ul className="pnode__col pnode__col--out">
-            {def.produces.map((type) => (
+            {def.produces.map((port) => (
               <li
-                key={type}
-                className={`port port--out port--connected${dim(type)}${dragClass(origin, id, 'source', type)}`}
-                style={portStyle(graph, type)}
+                key={port.name}
+                className={`port port--out port--connected${dim(port.type)}${dragClass(origin, id, 'source', port)}`}
+                style={portStyle(graph, port.type)}
               >
-                <span className="port__label">{type}</span>
-                <Handle type="source" position={Position.Right} id={outHandle(type)} />
+                <PortLabel port={port} />
+                <Handle type="source" position={Position.Right} id={outHandle(port.name)} />
               </li>
             ))}
           </ul>

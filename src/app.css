@@ -616,6 +616,10 @@ button {
   color: #c3c9d6;
 }
 
+.port__type {
+  color: var(--text-muted);
+}
+
 .port__tag {
   padding: 1px 5px;
   border-radius: 3px;

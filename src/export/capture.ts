@@ -1,7 +1,7 @@
 import type { ReactFlowInstance } from '@xyflow/react'
 import { FALLBACK_COLOR } from '../core/colors'
-import { deriveWires, type Graph } from '../core/model'
-import { inHandle, outHandle, UNPLACED } from '../handles'
+import { deriveWires, findPort, type Graph } from '../core/model'
+import { handlePort, inHandle, outHandle, UNPLACED } from '../handles'
 import type { Box, Scene, SceneNode, ScenePort, SceneText, XY } from './svg'
 
 /**
@@ -56,6 +56,9 @@ export function captureScene(
       const handle = item.querySelector<HTMLElement>('.react-flow__handle')
       if (!label || !handle) continue
       const side = item.classList.contains('port--in') ? 'in' : 'out'
+      // The colour belongs to the type, which the row only shows when it differs from the name.
+      const port = handlePort(handle.dataset.handleid) ?? ''
+      const type = findPort(graph, { node: node.id, port }, side === 'in' ? 'requires' : 'produces')?.type
       const dot = boxOf(handle)
       const centre = { x: dot.x + dot.width / 2, y: dot.y + dot.height / 2 }
       // Wires end on the outer edge of the dot.
@@ -70,9 +73,10 @@ export function captureScene(
           : item.classList.contains('port--orphan')
             ? 'orphan'
             : 'connected',
-        color: graph.types.get(label.text)?.color ?? FALLBACK_COLOR,
+        color: (type !== undefined && graph.types.get(type)?.color) || FALLBACK_COLOR,
         dot: centre,
         label,
+        type: textOf(item.querySelector('.port__type')),
         tag: textOf(item.querySelector('.port__tag')),
       })
     }
@@ -88,8 +92,8 @@ export function captureScene(
 
   const wires: Scene['wires'] = []
   for (const wire of deriveWires(graph)) {
-    const from = anchors.get(anchorKey(wire.from, outHandle(wire.type)))
-    const to = anchors.get(anchorKey(wire.to, inHandle(wire.type)))
+    const from = anchors.get(anchorKey(wire.from.node, outHandle(wire.from.port)))
+    const to = anchors.get(anchorKey(wire.to.node, inHandle(wire.to.port)))
     if (!from || !to) continue
     wires.push({ from, to, kind: wire.kind, color: graph.types.get(wire.type)?.color ?? FALLBACK_COLOR })
   }
