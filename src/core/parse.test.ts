@@ -7,11 +7,11 @@ types:
   pose: { color: "#ba68c8" }
 nodes:
   camera:   { produces: { left: image, right: image } }
-  odometry: { produces: [pose] }
-  gps:      { produces: [pose] }
+  odometry: { produces: { pose: pose } }
+  gps:      { produces: { pose: } }
   fusion:
     requires: { pose_odom: pose, pose_gps: pose, left_img: image, map: }
-    produces: [pose]
+    produces: { pose: pose }
 wires:
   fusion.pose_odom: odometry.pose
   fusion.left_img: camera.left
@@ -30,7 +30,7 @@ const messages = (text: string, severity?: 'error' | 'warning') =>
     .map((d) => d.message)
 
 describe('parseSpec', () => {
-  it('reads both port forms', () => {
+  it('reads ports as `name: type`, the type defaulting to the name', () => {
     const graph = graphOf(SPEC)
     expect([...graph.nodes.keys()]).toEqual(['camera', 'odometry', 'gps', 'fusion'])
     expect(graph.nodes.get('camera')).toEqual({
@@ -118,37 +118,41 @@ describe('parseSpec', () => {
   it('splits references at the first dot', () => {
     const text = `
 nodes:
-  cam: { produces: [sensor_msgs.Image] }
+  cam: { produces: { raw.image: sensor_msgs.Image } }
   view: { requires: { img: sensor_msgs.Image } }
 wires:
-  view.img: cam.sensor_msgs.Image
+  view.img: cam.raw.image
 `
     expect(parseSpec(text).diagnostics).toEqual([])
-    expect(graphOf(text).sources.get(inputKey('view', 'img'))).toEqual({ node: 'cam', port: 'sensor_msgs.Image' })
+    expect(graphOf(text).sources.get(inputKey('view', 'img'))).toEqual({ node: 'cam', port: 'raw.image' })
   })
 
   it('rejects a dot in a node name', () => {
-    const text = 'nodes:\n  "a.b": { produces: [t] }\n  c: { produces: [t] }\n'
+    const text = 'nodes:\n  "a.b": { produces: { t: t } }\n  c: { produces: { t: t } }\n'
     expect(messages(text)).toEqual(['A node name must not contain `.`.'])
     expect([...graphOf(text).nodes.keys()]).toEqual(['c'])
   })
 
-  it('rejects a duplicate port name', () => {
-    const text = 'nodes:\n  a: { produces: [t, t] }\n'
-    expect(messages(text, 'error')).toEqual(['`t` is listed twice.'])
-    expect(graphOf(text).nodes.get('a')?.produces).toEqual([{ name: 't', type: 't' }])
+  it('rejects a list of types: a port is always `name: type`', () => {
+    const text = 'nodes:\n  a: { produces: [t], requires: [u, v] }\n  b:\n    produces:\n      - t\n'
+    expect(messages(text)).toEqual([
+      '`produces` must be a mapping of `name: type`.',
+      '`requires` must be a mapping of `name: type`.',
+      '`produces` must be a mapping of `name: type`.',
+    ])
+    expect(graphOf(text).nodes.get('a')).toEqual({ requires: [], produces: [] })
   })
 
   it('allows one name as input and output of a node', () => {
-    const text = 'nodes:\n  p: { produces: [t] }\n  n: { requires: [t], produces: [t] }\nwires:\n  n.t: p.t\n'
+    const text = 'nodes:\n  p: { produces: { t: t } }\n  n: { requires: { t: t }, produces: { t: t } }\nwires:\n  n.t: p.t\n'
     expect(parseSpec(text).diagnostics).toEqual([])
   })
 
   it('does not flag unused outputs or cycles', () => {
     const text = `
 nodes:
-  a: { requires: [y], produces: [x, unused] }
-  b: { requires: [x], produces: [y] }
+  a: { requires: { y: y }, produces: { x: x, unused: unused } }
+  b: { requires: { x: x }, produces: { y: y } }
 wires:
   a.y: b.y
   b.x: a.x
@@ -169,7 +173,7 @@ wires:
   })
 
   it('shows only the first few of a cascade of syntax errors', () => {
-    const lines = Array.from({ length: 40 }, (_, i) => `  n${i}: { produces: [t] }`)
+    const lines = Array.from({ length: 40 }, (_, i) => `  n${i}: { produces: { t: t } }`)
     const result = parseSpec(`nodes:\n  bad: ]\n${lines.join('\n')}\n`)
     expect(result.graph).toBeNull()
     expect(result.diagnostics.length).toBeGreaterThan(0)
@@ -181,14 +185,15 @@ wires:
     expect(parseSpec('nodes:\n  a:\n  a:\n').graph).toBeNull()
     expect(parseSpec('- a\n- b\n').graph).toBeNull()
     expect(parseSpec(withWire('fusion.pose_odom: gps.pose')).graph).toBeNull()
+    expect(parseSpec('nodes:\n  a: { produces: { t: x, t: y } }\n').graph).toBeNull()
   })
 
   it('reports wrong shapes without losing the rest of the spec', () => {
     const text =
-      'nodes:\n  a: nonsense\n  b: { produces: 5 }\n  c: { produces: { p: [x] } }\n  d: { produces: [t] }\nwires: [a]\nextra: 1\n'
+      'nodes:\n  a: nonsense\n  b: { produces: 5 }\n  c: { produces: { p: [x] } }\n  d: { produces: { t: t } }\nwires: [a]\nextra: 1\n'
     expect(messages(text)).toEqual([
       'A node is a mapping with `requires` and/or `produces`.',
-      '`produces` must be a list of types or a mapping of `name: type`.',
+      '`produces` must be a mapping of `name: type`.',
       'A port is written `name: type`.',
       '`wires` must be a mapping of `input: output`.',
       'Unknown section. Expected `types`, `nodes`, `wires` or `layout`.',
@@ -197,7 +202,7 @@ wires:
   })
 
   it('warns about a colour that is not a hex value and falls back', () => {
-    const text = 'types:\n  t: { color: bluish }\nnodes:\n  a: { produces: [t] }\n'
+    const text = 'types:\n  t: { color: bluish }\nnodes:\n  a: { produces: { t: t } }\n'
     expect(messages(text)).toEqual(['A colour must be a hex value such as "#4fc3f7".'])
     expect(graphOf(text).types.get('t')?.color).toMatch(/^#/)
   })
@@ -210,7 +215,7 @@ wires:
 
   it('accepts names that would break a plain object', () => {
     const text =
-      'nodes:\n  constructor: { produces: [__proto__] }\n  toString: { requires: [__proto__] }\nwires:\n  toString.__proto__: constructor.__proto__\n'
+      'nodes:\n  constructor: { produces: { __proto__: __proto__ } }\n  toString: { requires: { __proto__: __proto__ } }\nwires:\n  toString.__proto__: constructor.__proto__\n'
     const graph = graphOf(text)
     expect(parseSpec(text).diagnostics).toEqual([])
     expect(graph.sources.get(inputKey('toString', '__proto__'))).toEqual({ node: 'constructor', port: '__proto__' })

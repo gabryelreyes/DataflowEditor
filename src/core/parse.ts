@@ -1,4 +1,4 @@
-import { isMap, isSeq, LineCounter, parseDocument } from 'yaml'
+import { isMap, LineCounter, parseDocument } from 'yaml'
 import { autoColor, isHexColor } from './colors'
 import {
   candidatesFor,
@@ -118,35 +118,22 @@ export function parseSpec(text: string): ParseResult {
   /** Where each input is written, for diagnostics. */
   const inputAt = new Map<string, unknown>()
 
-  /** Ports from a list of types (each named after its type) or a mapping `name: type`. */
+  /** Ports from a mapping `name: type`. A port without a type is named after its type. */
   const readPorts = (value: unknown, node: string, key: string): { port: Port; at: unknown }[] => {
     const ports: { port: Port; at: unknown }[] = []
-    const add = (port: Port, at: unknown) => {
-      if (ports.some((known) => known.port.name === port.name)) {
-        report('error', `\`${port.name}\` is listed twice.`, at, { node })
-      } else {
-        ports.push({ port, at })
-      }
-    }
     if (isNullish(value)) return ports
-    if (isSeq(value)) {
-      for (const item of value.items) {
-        const type = nameOf(item)
-        if (type === null) report('error', 'A type name must be plain text.', item ?? value, { node })
-        else add({ name: type, type }, item)
+    if (!isMap(value)) {
+      report('error', `\`${key}\` must be a mapping of \`name: type\`.`, value, { node })
+      return ports
+    }
+    for (const entry of entriesOf(value)) {
+      if (entry.name === null) {
+        report('error', 'A port name must be plain text.', entry.keyNode, { node })
+        continue
       }
-    } else if (isMap(value)) {
-      for (const entry of entriesOf(value)) {
-        if (entry.name === null) {
-          report('error', 'A port name must be plain text.', entry.keyNode, { node })
-          continue
-        }
-        const type = isNullish(entry.value) ? entry.name : nameOf(entry.value)
-        if (type === null) report('error', 'A port is written `name: type`.', entry.value, { node })
-        else add({ name: entry.name, type }, entry.keyNode)
-      }
-    } else {
-      report('error', `\`${key}\` must be a list of types or a mapping of \`name: type\`.`, value, { node })
+      const type = isNullish(entry.value) ? entry.name : nameOf(entry.value)
+      if (type === null) report('error', 'A port is written `name: type`.', entry.value, { node })
+      else ports.push({ port: { name: entry.name, type }, at: entry.keyNode })
     }
     return ports
   }

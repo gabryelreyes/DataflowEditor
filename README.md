@@ -12,13 +12,13 @@ types:                       # optional: only needed to choose a colour
   pose: { color: "#ba68c8" }
 
 nodes:
-  camera:   { produces: { left: image, right: image } }   # name: type
-  odometry: { produces: [pose] }                          # list: name = type
-  gps_localizer: { produces: [pose] }
+  camera:        { produces: { left: image, right: image } }   # name: type
+  odometry:      { produces: { pose: pose } }
+  gps_localizer: { produces: { pose: } }                       # no type: named after it
 
   fusion:
     requires: { pose_odom: pose, pose_gps: pose, left_img: image }
-    produces: [pose]
+    produces: { pose: pose }
 
 wires:                       # input: output, both `node.port`
   fusion.pose_odom: odometry.pose
@@ -34,7 +34,8 @@ Rules:
 
 - A port is a name and a type. The type decides what it can be wired to and its
   colour; the name only tells ports apart, so a node can have several ports of
-  one type. In a list, each port is named after its type.
+  one type. Inputs and outputs are both written `name: type`; a port without a
+  type is named after its type.
 - A wire joins an output and an input of the same type, whatever their names.
   An input takes exactly one output. An output can feed any number of inputs.
 - A reference is `node.port`, split at the first dot: a node name cannot

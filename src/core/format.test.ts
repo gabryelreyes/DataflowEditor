@@ -13,14 +13,14 @@ types:
 
 
 nodes:
-  imu:           { produces: [ imu_data ] }
-  gps: {produces: [gps_fix,other]}
+  imu:           { produces: { imu_data: imu_data } }
+  gps: {produces: {gps_fix: gps_fix,other: other}}
 
   odometry:
       requires:
           wheel_ticks:   wheel_encoder
           imu_data:              # open
-      produces: [pose]
+      produces: { pose: pose }
   lister:
     requires:
     - a   # first
@@ -34,14 +34,14 @@ types:
   gps_fix: { color: "#81c784" }
 
 nodes:
-  imu: { produces: [imu_data] }
-  gps: { produces: [gps_fix, other] }
+  imu: { produces: { imu_data: imu_data } }
+  gps: { produces: { gps_fix: gps_fix, other: other } }
 
   odometry:
     requires:
       wheel_ticks: wheel_encoder
       imu_data: # open
-    produces: [pose]
+    produces: { pose: pose }
   lister:
     requires:
       - a # first

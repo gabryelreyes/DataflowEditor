@@ -3,10 +3,9 @@ export const SAMPLE_NAME = 'robot-navigation.yaml'
 
 export const SAMPLE_YAML = `# Robot navigation data flow (sample)
 #
-# Each node lists the ports it produces and the ports it requires. A port is
-# written \`name: type\`, or as just the type when one of a kind is enough.
-# Wires go under \`wires:\` as \`input: output\`. An input without a wire is
-# open: the canvas suggests every output of its type.
+# Each node lists the ports it produces and the ports it requires, each as
+# \`name: type\`. Wires go under \`wires:\` as \`input: output\`. An input
+# without a wire is open: the canvas suggests every output of its type.
 
 types:
   imu_data: { color: "#4fc3f7" }
@@ -19,56 +18,56 @@ types:
   diagnostics: { color: "#e57373" }
 
 nodes:
-  imu: { produces: [imu_data] }
-  gps: { produces: [gps_fix] }
-  wheel_encoder: { produces: [wheel_ticks] }
-  map_server: { produces: [map] }
+  imu: { produces: { data: imu_data } }
+  gps: { produces: { fix: gps_fix } }
+  wheel_encoder: { produces: { ticks: wheel_ticks } }
+  map_server: { produces: { map: map } }
 
   odometry:
-    requires: [wheel_ticks, imu_data]
-    produces: [pose]
+    requires: { ticks: wheel_ticks, imu: imu_data }
+    produces: { pose: pose }
 
   gps_localizer:
-    requires: [gps_fix, imu_data] # imu_data: one candidate, not wired yet
-    produces: [pose]
+    requires: { fix: gps_fix, imu: imu_data } # imu: one candidate, not wired yet
+    produces: { pose: pose }
 
   # Two inputs of the same type: the names tell them apart.
   fusion:
     requires: { pose_odom: pose, pose_gps: pose }
-    produces: [pose]
+    produces: { pose: pose }
 
   planner:
-    requires: [pose, map] # pose: three candidates
-    produces: [path]
+    requires: { pose: pose, map: map } # pose: three candidates
+    produces: { path: path }
 
   controller:
-    requires: [path, pose]
-    produces: [velocity_cmd]
+    requires: { path: path, pose: pose }
+    produces: { cmd: velocity_cmd }
 
   logger:
-    requires: [velocity_cmd, diagnostics] # nobody produces diagnostics
+    requires: { cmd: velocity_cmd, diagnostics: diagnostics } # nobody produces diagnostics
 
 wires:
-  odometry.wheel_ticks: wheel_encoder.wheel_ticks
-  odometry.imu_data: imu.imu_data
-  gps_localizer.gps_fix: gps.gps_fix
+  odometry.ticks: wheel_encoder.ticks
+  odometry.imu: imu.data
+  gps_localizer.fix: gps.fix
   fusion.pose_odom: odometry.pose
   fusion.pose_gps: gps_localizer.pose
   planner.map: map_server.map
   controller.path: planner.path
   controller.pose: fusion.pose
-  logger.velocity_cmd: controller.velocity_cmd
+  logger.cmd: controller.cmd
 `
 
 export const STARTER_NAME = 'untitled.yaml'
 
-export const STARTER_YAML = `# Each node lists the ports it produces and the ports it requires.
+export const STARTER_YAML = `# Each node lists the ports it produces and the ports it requires, as \`name: type\`.
 # Wire an input on the canvas, or here under \`wires:\` as \`input: output\`.
 
 nodes:
   source:
-    produces: [data]
+    produces: { out: data }
 
   sink:
-    requires: [data]
+    requires: { in: data }
 `

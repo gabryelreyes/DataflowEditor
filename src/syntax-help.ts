@@ -14,12 +14,12 @@ export const HELP_TOPICS: HelpTopic[] = [
     tab: 'Nodes',
     example: `nodes:
   camera:
-    produces: [image]
+    produces: { frame: image }
   detector:
-    requires: [image]
-    produces: [objects]`,
+    requires: { frame: image }
+    produces: { found: objects }`,
     notes: [
-      'A node lists the ports it produces and the ports it requires. In a list of types, each port is named after its type.',
+      'A node lists the ports it produces and the ports it requires, each as `name: type`.',
       'A node may have only one of the two, or neither.',
     ],
   },
@@ -30,18 +30,19 @@ export const HELP_TOPICS: HelpTopic[] = [
     produces: { left: image, right: image }
   fusion:
     requires: { pose_odom: pose, pose_gps: pose }
-    produces: [pose]`,
+    produces: { pose: }`,
     notes: [
-      'Write `name: type` to give a node several ports of one type. The type decides what a port can be wired to; the name only tells the ports apart.',
+      'A node can have several ports of one type. The type decides what a port can be wired to; the name only tells the ports apart.',
       'A name is unique among the inputs of its node, and among its outputs.',
+      'Leave the type out, as in `pose:`, for a port named after its type.',
     ],
   },
   {
     tab: 'Wiring',
     example: `nodes:
-  camera: { produces: [image] }
-  settings: { produces: [config] }
-  detector: { requires: [image, config] }
+  camera: { produces: { image: image } }
+  settings: { produces: { config: config } }
+  detector: { requires: { image: image, config: config } }
 wires:
   detector.image: camera.image # input: output`,
     notes: [
@@ -53,8 +54,8 @@ wires:
   {
     tab: 'One-line',
     example: `nodes:
-  camera: { produces: [image] }
-  detector: { requires: { frame: image }, produces: [objects] }`,
+  camera: { produces: { frame: image } }
+  detector: { requires: { frame: image }, produces: { found: objects } }`,
     notes: ['Any node can be written on one line with `{ }`.'],
   },
   {
@@ -63,7 +64,7 @@ wires:
   image: { color: "#4fc3f7" }
   objects: { color: "#ffb74d" }
 nodes:
-  camera: { produces: [image] }`,
+  camera: { produces: { frame: image } }`,
     notes: [
       'Optional. Types that are not listed get an automatic colour.',
       'Colours are hex values in quotes.',
@@ -72,7 +73,7 @@ nodes:
   {
     tab: 'Layout',
     example: `nodes:
-  camera: { produces: [image] }
+  camera: { produces: { frame: image } }
 layout:
   camera: { x: 0, y: 40 }`,
     notes: [
@@ -83,8 +84,8 @@ layout:
   {
     tab: 'Names',
     example: `nodes:
-  "front camera": { produces: [image] } # text after a hash is a comment
-  detector: { requires: [image] }
+  "front camera": { produces: { image: image } } # text after a hash is a comment
+  detector: { requires: { image: image } }
 wires:
   detector.image: "front camera.image"`,
     notes: [

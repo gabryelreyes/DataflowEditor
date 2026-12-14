@@ -6,11 +6,11 @@ const BASE = `types:
   image: { color: "#4fc3f7" }
 nodes:
   camera: { produces: { left: image, right: image } }
-  odometry: { produces: [pose] }
-  gps: { produces: [pose] }
+  odometry: { produces: { pose: pose } }
+  gps: { produces: { pose: pose } }
   fusion:
     requires: { pose_odom: pose, pose_gps: pose, left_img: image, map: }
-    produces: [pose]
+    produces: { pose: pose }
 wires:
   fusion.pose_odom: odometry.pose
 `
@@ -66,30 +66,20 @@ describe('completeAt', () => {
     expect(at(inline)?.labels).toEqual(['odometry.pose', 'gps.pose'])
   })
 
-  it('offers type names in lists, one-line or one per line', () => {
-    expect(at(withNode('  viewer: { produces: [|] }'))?.labels).toEqual(TYPES)
-    expect(at(withNode('  viewer:\n    requires: [image, po|'))?.word).toBe('po')
-    expect(at(withNode('  viewer:\n    requires:\n      - |'))?.labels).toEqual(TYPES)
-    expect(at(withNode('  viewer:\n    requires:\n    - im|'))?.labels).toEqual(TYPES)
-  })
-
-  it('leaves out types the list already has', () => {
-    expect(at(BASE.replace('produces: [pose]\nwires', 'produces: [pose, |]\nwires'))?.labels).toEqual(['image', 'map'])
-  })
-
   it('offers type names after a port name', () => {
     const block = at(withNode('  viewer:\n    requires:\n      front: |'))
     expect(block?.labels).toEqual(TYPES)
     expect(block?.eager).toBe(true)
     expect(at(withNode('  viewer: { produces: { out: po| } }'))?.labels).toEqual(TYPES)
+    expect(at(withNode('  viewer:\n    produces:\n      out: |'))?.labels).toEqual(TYPES)
   })
 
   it('offers requires and produces inside a node', () => {
     const block = at(withNode('  viewer:\n    |'))
     expect(block?.labels).toEqual(['requires', 'produces'])
-    expect(block?.options[0]?.insert).toBe('requires:\n\t${}')
+    expect(block?.options.map((o) => o.insert)).toEqual(['requires:\n\t${}', 'produces:\n\t${}'])
     const inline = at(withNode('  viewer: { re|'))
-    expect(inline?.options[0]?.insert).toBe('requires: { ${} }')
+    expect(inline?.options.map((o) => o.insert)).toEqual(['requires: { ${} }', 'produces: { ${} }'])
   })
 
   it('offers the sections that are missing at the top level', () => {
@@ -108,6 +98,8 @@ describe('completeAt', () => {
     expect(at(withNode('  new_no|'))).toBeNull() // a new node name
     expect(at(withNode('  viewer:\n    requires:\n      |'))).toBeNull() // a new port name
     expect(at(withNode('  viewer: { requires: { fr|'))).toBeNull() // a new port name
+    expect(at(withNode('  viewer: { produces: [|] }'))).toBeNull() // a list is not a way to write ports
+    expect(at(withNode('  viewer:\n    requires:\n      - |'))).toBeNull()
     expect(at(`${BASE}  fusion.pose_gps: gps.pose # because |`)).toBeNull() // comment
     expect(at(BASE.replace('"#4fc3f7"', '"#4f|c3f7"'))).toBeNull() // colour value
     expect(at(`${BASE}  fusion.map: |`)).toBeNull() // nothing produces the type
@@ -116,7 +108,7 @@ describe('completeAt', () => {
   })
 
   it('quotes names that need it', () => {
-    const text = 'nodes:\n  "front camera": { produces: [t] }\n  "my view": { requires: [t] }\nwires:\n  '
+    const text = 'nodes:\n  "front camera": { produces: { t: t } }\n  "my view": { requires: { t: t } }\nwires:\n  '
     const quoted = parseSpec(text).graph!
     expect(completeAt(text, text.length, quoted)?.options[0]?.insert).toBe('"my view.t": ')
     const value = `${text}"my view.t": `

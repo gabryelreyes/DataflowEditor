@@ -5,13 +5,13 @@ import { parseSpec } from './parse'
 
 const NODES = `# pipeline
 nodes:
-  sensor:   { produces: [a] }   # aligned by hand
-  backup:   { produces: [a] }
-  config:   { produces: [b] }
+  sensor:   { produces: { a: a } }   # aligned by hand
+  backup:   { produces: { a: a } }
+  config:   { produces: { b: b } }
 
   combiner:
     requires: { main: a, cfg: b }
-    produces: [c]
+    produces: { c: c }
 `
 const WIRES = `wires:
   combiner.main: sensor.a   # confirmed
@@ -22,7 +22,7 @@ const LAYOUT = `layout:
 const SPEC = `${NODES}\n${WIRES}\n${LAYOUT}`
 /** The same diagram without saved positions. */
 const UNPLACED = `${NODES}\n${WIRES}`
-const NO_WIRES = 'nodes:\n  p: { produces: [t] }\n  c: { requires: [t] }\n'
+const NO_WIRES = 'nodes:\n  p: { produces: { t: t } }\n  c: { requires: { t: t } }\n'
 const PLACED = '\nlayout:\n  p: { x: 0, y: 0 }\n'
 
 const ref = (text: string): PortRef => parseRef(text)!
@@ -85,7 +85,7 @@ describe('setSource', () => {
   })
 
   it('quotes names that YAML would otherwise misread', () => {
-    const text = 'nodes:\n  "front camera": { produces: [image] }\n  view: { requires: [image] }\n'
+    const text = 'nodes:\n  "front camera": { produces: { image: image } }\n  view: { requires: { image: image } }\n'
     const result = setSource(text, { from: { node: 'front camera', port: 'image' }, to: ref('view.image') })!
     expect(result).toContain('\n  view.image: "front camera.image"\n')
     expect(sourceOf(result, 'view.image')).toBe('front camera.image')
@@ -100,7 +100,7 @@ describe('setSource', () => {
   })
 
   it('falls back to rewriting a flow-style document', () => {
-    const text = '{ nodes: { p: { produces: [t] }, c: { requires: [t] } } }\n'
+    const text = '{ nodes: { p: { produces: { t: t } }, c: { requires: { t: t } } } }\n'
     const result = setSource(text, wire('p.t', 'c.t'))!
     expect(sourceOf(result, 'c.t')).toBe('p.t')
     expect(sourceOf(clearSource(result, ref('c.t'))!, 'c.t')).toBeUndefined()
@@ -120,7 +120,7 @@ describe('clearSource', () => {
   })
 
   it('leaves another input of the same output alone', () => {
-    const text = 'nodes:\n  p: { produces: [t] }\n  c: { requires: { x: t, y: t } }\nwires:\n  c.x: p.t\n  c.y: p.t\n'
+    const text = 'nodes:\n  p: { produces: { t: t } }\n  c: { requires: { x: t, y: t } }\nwires:\n  c.x: p.t\n  c.y: p.t\n'
     const result = clearSource(text, ref('c.x'))!
     expect(sourceOf(result, 'c.x')).toBeUndefined()
     expect(sourceOf(result, 'c.y')).toBe('p.t')
@@ -139,7 +139,7 @@ describe('clearSource', () => {
 })
 
 describe('deleteSelection', () => {
-  const SENSOR = '  sensor:   { produces: [a] }   # aligned by hand\n'
+  const SENSOR = '  sensor:   { produces: { a: a } }   # aligned by hand\n'
   const nodes = (...names: string[]) => ({ nodes: names, inputs: [] })
   /** The result of a deletion, which must leave nothing in error behind. */
   const clean = (result: string | null) => {
@@ -161,8 +161,8 @@ describe('deleteSelection', () => {
   it('keeps comment lines above the node', () => {
     const noted = NODES.replace('  backup:', '  # note\n  backup:')
     expect(clean(deleteSelection(noted, nodes('backup')))).toBe(NODES.replace(/ {2}backup:.*\n/, '  # note\n'))
-    const text = 'nodes:\n  a:\n    produces: [t]\n  # about b\n  b: { requires: [t] }\n'
-    expect(deleteSelection(text, nodes('a'))).toBe('nodes:\n  # about b\n  b: { requires: [t] }\n')
+    const text = 'nodes:\n  a:\n    produces: { t: t }\n  # about b\n  b: { requires: { t: t } }\n'
+    expect(deleteSelection(text, nodes('a'))).toBe('nodes:\n  # about b\n  b: { requires: { t: t } }\n')
   })
 
   it('keeps the positions of the other nodes', () => {
@@ -200,7 +200,7 @@ describe('deleteSelection', () => {
   })
 
   it('can remove the last node', () => {
-    const result = clean(deleteSelection('nodes:\n  only: { produces: [t] }\n', nodes('only')))
+    const result = clean(deleteSelection('nodes:\n  only: { produces: { t: t } }\n', nodes('only')))
     expect(parseSpec(result).graph?.nodes.size).toBe(0)
   })
 
@@ -211,7 +211,7 @@ describe('deleteSelection', () => {
   })
 
   it('falls back to rewriting a flow-style document', () => {
-    const text = '{ nodes: { p: { produces: [t] }, c: { requires: [t] } }, wires: { c.t: p.t }, layout: { p: { x: 1, y: 2 } } }\n'
+    const text = '{ nodes: { p: { produces: { t: t } }, c: { requires: { t: t } } }, wires: { c.t: p.t }, layout: { p: { x: 1, y: 2 } } }\n'
     const graph = parseSpec(clean(deleteSelection(text, nodes('p')))).graph!
     expect([...graph.nodes.keys()]).toEqual(['c'])
     expect(graph.sources.size).toBe(0)
@@ -255,7 +255,7 @@ describe('layout', () => {
   })
 
   it('falls back to rewriting for a flow-style document', () => {
-    const text = '{ nodes: { a: { produces: [t] }, b: { requires: [t] } } }\n'
+    const text = '{ nodes: { a: { produces: { t: t } }, b: { requires: { t: t } } } }\n'
     const result = writeLayout(text, new Map([['a', { x: 5, y: 6 }]]))!
     expect([...parseSpec(result).graph!.positions]).toEqual([['a', { x: 5, y: 6 }]])
     expect(clearLayout(result)).not.toBeNull()

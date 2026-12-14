@@ -107,25 +107,19 @@ export function completeAt(text: string, offset: number, graph: Graph): Suggesti
   if (path.length === 2 && slot === 'key') {
     return list([
       { label: 'requires', detail: 'inputs', insert: inline ? 'requires: { ${} }' : 'requires:\n\t${}' },
-      { label: 'produces', detail: 'outputs', insert: 'produces: [${}]' },
+      { label: 'produces', detail: 'outputs', insert: inline ? 'produces: { ${} }' : 'produces:\n\t${}' },
     ])
   }
 
   if (part !== 'requires' && part !== 'produces') return null
-  const asTypes = (taken: Set<string>): Suggestion[] =>
-    typeNames(graph, taken).map((type) => ({ label: type, detail: 'type', insert: formatName(type) }))
+  const asTypes = (): Suggestion[] =>
+    [...graph.types.keys()].map((type) => ({ label: type, detail: 'type', insert: formatName(type) }))
 
-  // In a list each port is named after its type, so a type can be listed once.
-  if (path.length === 3 && slot === 'item') {
-    return list(asTypes(new Set(graph.nodes.get(name)?.[part].map((port) => port.name))))
-  }
-  // `name: type` in a mapping. The name before it is the user's to invent.
-  if (path.length === 4 && slot === 'value') return list(asTypes(new Set()), true)
+  // `name: type`. The name before it is the user's to invent.
+  if (path.length === 4 && slot === 'value') return list(asTypes(), true)
 
   return null
 }
-
-const typeNames = (graph: Graph, taken: Set<string>) => [...graph.types.keys()].filter((type) => !taken.has(type))
 
 /** The keys written under a top-level section. Read from the text, which may not parse right now. */
 function writtenKeys(text: string, section: string): Set<string> {

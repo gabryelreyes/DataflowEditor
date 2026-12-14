@@ -19,6 +19,11 @@ describe('syntax help', () => {
     expect(diagnostics.map((d) => d.message)).toEqual(['`detector` has no source for `config`.'])
   })
 
+  it('writes every port as `name: type`', () => {
+    for (const { example } of examples) expect(example).not.toMatch(/(requires|produces):\s*\[/)
+    expect(SAMPLE_YAML + STARTER_YAML).not.toMatch(/(requires|produces):\s*\[/)
+  })
+
   it('shows several ports of one type on a node', () => {
     const { graph } = exampleOf('Ports')
     expect(graph?.nodes.get('camera')?.produces.map((port) => port.type)).toEqual(['image', 'image'])
@@ -33,7 +38,7 @@ describe('syntax help', () => {
 describe('built-in documents', () => {
   it('are valid specs', () => {
     expect(errorsOf(SAMPLE_YAML)).toEqual([])
-    expect(parseSpec(STARTER_YAML).diagnostics.map((d) => d.message)).toEqual(['`sink` has no source for `data`.'])
+    expect(parseSpec(STARTER_YAML).diagnostics.map((d) => d.message)).toEqual(['`sink` has no source for `in`.'])
   })
 
   it('the sample has a node with two inputs of one type, both wired', () => {
@@ -49,7 +54,7 @@ describe('built-in documents', () => {
   it('the sample shows an input with one candidate, one with several and one with none', () => {
     const open = parseSpec(SAMPLE_YAML).diagnostics.map((d) => [d.message, d.detail])
     expect(open).toEqual([
-      ['`gps_localizer` has no source for `imu_data`.', 'Candidates: imu.imu_data'],
+      ['`gps_localizer` has no source for `imu`.', 'Candidates: imu.data'],
       ['`planner` has no source for `pose`.', 'Candidates: odometry.pose, gps_localizer.pose, fusion.pose'],
       ['`logger` has no source for `diagnostics`.', 'No node produces this type.'],
     ])
