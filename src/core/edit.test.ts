@@ -1,26 +1,39 @@
 import { describe, expect, it } from 'vitest'
 import { clearLayout, clearSource, setSource, writeLayout } from './edit'
-import { inputKey } from './model'
+import { inputKey, parseRef, refText, type PortRef } from './model'
 import { parseSpec } from './parse'
 
-const SPEC = `# pipeline
-types:
-  a:     { color: "#4fc3f7" }   # aligned by hand
-
+const NODES = `# pipeline
 nodes:
-  sensor:   { produces: [a] }
+  sensor:   { produces: [a] }   # aligned by hand
   backup:   { produces: [a] }
   config:   { produces: [b] }
 
   combiner:
-    requires:
-      a: sensor        # confirmed
-      b:               # open
+    requires: { main: a, cfg: b }
     produces: [c]
 `
+const WIRES = `wires:
+  combiner.main: sensor.a   # confirmed
+`
+const LAYOUT = `layout:
+  sensor: { x: 0, y: 0 }
+`
+const SPEC = `${NODES}\n${WIRES}\n${LAYOUT}`
+/** The same diagram without saved positions. */
+const UNPLACED = `${NODES}\n${WIRES}`
+const NO_WIRES = 'nodes:\n  p: { produces: [t] }\n  c: { requires: [t] }\n'
+const PLACED = '\nlayout:\n  p: { x: 0, y: 0 }\n'
 
-const sourceOf = (text: string, node: string, type: string) =>
-  parseSpec(text).graph?.sources.get(inputKey(node, type))
+const ref = (text: string): PortRef => parseRef(text)!
+const wire = (from: string, to: string) => ({ from: ref(from), to: ref(to) })
+
+/** What feeds the input, as `node.port`. */
+const sourceOf = (text: string, input: string) => {
+  const to = ref(input)
+  const source = parseSpec(text).graph?.sources.get(inputKey(to.node, to.port))
+  return source && refText(source)
+}
 
 /** The lines that differ between two texts, as [before, after] pairs. */
 function changedLines(before: string, after: string): [string, string][] {
@@ -31,99 +44,97 @@ function changedLines(before: string, after: string): [string, string][] {
 }
 
 describe('setSource', () => {
-  it('fills an open input and leaves every other character alone', () => {
-    const result = setSource(SPEC, { from: 'config', to: 'combiner', type: 'b' })!
+  it('replaces only the value of an existing wire', () => {
+    const result = setSource(SPEC, wire('backup.a', 'combiner.main'))!
     expect(changedLines(SPEC, result)).toEqual([
-      ['      b:               # open', '      b: config               # open'],
+      ['  combiner.main: sensor.a   # confirmed', '  combiner.main: backup.a   # confirmed'],
     ])
   })
 
-  it('replaces the existing producer, since an input takes only one', () => {
-    const result = setSource(SPEC, { from: 'backup', to: 'combiner', type: 'a' })!
-    expect(changedLines(SPEC, result)).toEqual([
-      ['      a: sensor        # confirmed', '      a: backup        # confirmed'],
-    ])
-    expect(sourceOf(result, 'combiner', 'a')).toBe('backup')
+  it('adds a wire at the end of the section', () => {
+    const line = '  combiner.main: sensor.a   # confirmed\n'
+    expect(setSource(SPEC, wire('config.b', 'combiner.cfg'))).toBe(
+      SPEC.replace(line, `${line}  combiner.cfg: config.b\n`),
+    )
   })
 
-  it('replaces an explicit null', () => {
-    const text = 'nodes:\n  p: { produces: [t] }\n  c:\n    requires:\n      t: null\n'
-    expect(setSource(text, { from: 'p', to: 'c', type: 't' })).toBe(text.replace('t: null', 't: p'))
+  it('fills an empty value', () => {
+    expect(setSource(`${NO_WIRES}wires:\n  c.t:\n`, wire('p.t', 'c.t'))).toBe(`${NO_WIRES}wires:\n  c.t: p.t\n`)
+    expect(setSource(`${NO_WIRES}wires:\n`, wire('p.t', 'c.t'))).toBe(`${NO_WIRES}wires:\n  c.t: p.t\n`)
   })
 
-  it('works inside a flow mapping', () => {
-    const text = 'nodes:\n  p: { produces: [t, u] }\n  c: { requires: { t:, u }, produces: [v] }\n'
-    const once = setSource(text, { from: 'p', to: 'c', type: 't' })!
-    expect(once).toContain('{ requires: { t: p, u }, produces: [v] }')
-    const twice = setSource(once, { from: 'p', to: 'c', type: 'u' })!
-    expect(twice).toContain('{ requires: { t: p, u: p }, produces: [v] }')
+  it('creates the section at the end', () => {
+    expect(setSource(NO_WIRES, wire('p.t', 'c.t'))).toBe(`${NO_WIRES}\nwires:\n  c.t: p.t\n`)
   })
 
-  it('turns an inline list into a mapping', () => {
-    const text = 'nodes:\n  p: { produces: [t] }\n  c:\n    requires: [t, u]   # needs both\n'
-    const result = setSource(text, { from: 'p', to: 'c', type: 't' })!
-    expect(changedLines(text, result)).toEqual([
-      ['    requires: [t, u]   # needs both', '    requires: { t: p, u: }   # needs both'],
-    ])
-    expect(parseSpec(result).graph?.nodes.get('c')?.requires).toEqual(['t', 'u'])
+  it('creates the section before the layout', () => {
+    expect(setSource(NO_WIRES + PLACED, wire('p.t', 'c.t'))).toBe(`${NO_WIRES}\nwires:\n  c.t: p.t\n${PLACED}`)
   })
 
-  it('turns a block list into a mapping, keeping comments', () => {
-    const text = 'nodes:\n  p: { produces: [t] }\n  c:\n    requires:\n      - t   # first\n      - u\n'
-    const result = setSource(text, { from: 'p', to: 'c', type: 't' })!
-    expect(changedLines(text, result)).toEqual([
-      ['      - t   # first', '      t: p   # first'],
-      ['      - u', '      u:'],
-    ])
+  it('never touches a node definition', () => {
+    const result = setSource(NO_WIRES, wire('p.t', 'c.t'))!
+    expect(result.startsWith(NO_WIRES)).toBe(true)
+    const again = setSource(SPEC, wire('config.b', 'combiner.cfg'))!
+    expect(again.startsWith(NODES)).toBe(true)
   })
 
-  it('falls back to rewriting when the list is not indented under its key', () => {
-    const text = 'nodes:\n  p: { produces: [t] }\n  c:\n    requires:\n    - t\n    - u\n'
-    const result = setSource(text, { from: 'p', to: 'c', type: 't' })!
-    expect(sourceOf(result, 'c', 't')).toBe('p')
-    expect(parseSpec(result).graph?.nodes.get('c')?.requires).toEqual(['t', 'u'])
-    expect(parseSpec(result).diagnostics.filter((d) => d.severity === 'error')).toEqual([])
+  it('replaces a wire that is in error', () => {
+    const stale = `${NO_WIRES}wires:\n  c.t: p.gone\n`
+    expect(parseSpec(stale).diagnostics.map((d) => d.message)).toEqual(['`p.gone` is not an output.'])
+    expect(setSource(stale, wire('p.t', 'c.t'))).toBe(`${NO_WIRES}wires:\n  c.t: p.t\n`)
   })
 
   it('quotes names that YAML would otherwise misread', () => {
-    const text = 'nodes:\n  "my node": { produces: [t] }\n  "no": { produces: [t] }\n  c:\n    requires:\n      t:\n'
-    expect(setSource(text, { from: 'my node', to: 'c', type: 't' })).toContain('t: "my node"')
-    const result = setSource(text, { from: 'no', to: 'c', type: 't' })!
-    expect(result).toContain('t: "no"')
-    expect(sourceOf(result, 'c', 't')).toBe('no')
+    const text = 'nodes:\n  "front camera": { produces: [image] }\n  view: { requires: [image] }\n'
+    const result = setSource(text, { from: { node: 'front camera', port: 'image' }, to: ref('view.image') })!
+    expect(result).toContain('\n  view.image: "front camera.image"\n')
+    expect(sourceOf(result, 'view.image')).toBe('front camera.image')
   })
 
   it('refuses an edit that would not be valid', () => {
-    expect(setSource(SPEC, { from: 'config', to: 'combiner', type: 'a' })).toBeNull() // wrong type
-    expect(setSource(SPEC, { from: 'ghost', to: 'combiner', type: 'a' })).toBeNull() // no such node
-    expect(setSource(SPEC, { from: 'sensor', to: 'sensor', type: 'a' })).toBeNull() // no such input
-    expect(setSource('nodes: [broken', { from: 'a', to: 'b', type: 't' })).toBeNull()
+    expect(setSource(SPEC, wire('config.b', 'combiner.main'))).toBeNull() // wrong type
+    expect(setSource(SPEC, wire('ghost.a', 'combiner.main'))).toBeNull() // no such node
+    expect(setSource(SPEC, wire('sensor.x', 'combiner.main'))).toBeNull() // no such output
+    expect(setSource(SPEC, wire('sensor.a', 'combiner.x'))).toBeNull() // no such input
+    expect(setSource('nodes: [broken', wire('a.t', 'b.t'))).toBeNull()
+  })
+
+  it('falls back to rewriting a flow-style document', () => {
+    const text = '{ nodes: { p: { produces: [t] }, c: { requires: [t] } } }\n'
+    const result = setSource(text, wire('p.t', 'c.t'))!
+    expect(sourceOf(result, 'c.t')).toBe('p.t')
+    expect(sourceOf(clearSource(result, ref('c.t'))!, 'c.t')).toBeUndefined()
   })
 })
 
 describe('clearSource', () => {
-  it('removes just the producer name', () => {
-    const result = clearSource(SPEC, { to: 'combiner', type: 'a' })!
-    expect(changedLines(SPEC, result)).toEqual([
-      ['      a: sensor        # confirmed', '      a:        # confirmed'],
-    ])
-    expect(sourceOf(result, 'combiner', 'a')).toBeUndefined()
+  const TWO = setSource(SPEC, wire('config.b', 'combiner.cfg'))!
+
+  it('removes the line of the wire', () => {
+    expect(clearSource(TWO, ref('combiner.main'))).toBe(TWO.replace('  combiner.main: sensor.a   # confirmed\n', ''))
   })
 
-  it('works inside a flow mapping', () => {
-    const text = 'nodes:\n  p: { produces: [t, u] }\n  c: { requires: { t: p, u: p } }\n'
-    const result = clearSource(text, { to: 'c', type: 't' })!
-    expect(sourceOf(result, 'c', 't')).toBeUndefined()
-    expect(sourceOf(result, 'c', 'u')).toBe('p')
+  it('removes the section with its last wire, without leaving a gap', () => {
+    expect(clearSource(SPEC, ref('combiner.main'))).toBe(`${NODES}\n${LAYOUT}`)
+    expect(clearSource(UNPLACED, ref('combiner.main'))).toBe(NODES)
+  })
+
+  it('leaves another input of the same output alone', () => {
+    const text = 'nodes:\n  p: { produces: [t] }\n  c: { requires: { x: t, y: t } }\nwires:\n  c.x: p.t\n  c.y: p.t\n'
+    const result = clearSource(text, ref('c.x'))!
+    expect(sourceOf(result, 'c.x')).toBeUndefined()
+    expect(sourceOf(result, 'c.y')).toBe('p.t')
   })
 
   it('is a no-op for an input that is already open', () => {
-    expect(clearSource(SPEC, { to: 'combiner', type: 'b' })).toBe(SPEC)
+    expect(clearSource(SPEC, ref('combiner.cfg'))).toBe(SPEC)
   })
 
   it('undoes setSource exactly', () => {
-    const connected = setSource(SPEC, { from: 'config', to: 'combiner', type: 'b' })!
-    expect(clearSource(connected, { to: 'combiner', type: 'b' })).toBe(SPEC)
+    expect(clearSource(TWO, ref('combiner.cfg'))).toBe(SPEC)
+    for (const text of [NO_WIRES, NO_WIRES + PLACED]) {
+      expect(clearSource(setSource(text, wire('p.t', 'c.t'))!, ref('c.t'))).toBe(text)
+    }
   })
 })
 
@@ -135,27 +146,27 @@ describe('layout', () => {
   ])
 
   it('appends a layout section, rounded, for existing nodes only', () => {
-    const result = writeLayout(SPEC, positions)!
-    expect(result).toBe(`${SPEC}\nlayout:\n  sensor: { x: 0, y: 40 }\n  combiner: { x: 320, y: -12 }\n`)
+    const result = writeLayout(UNPLACED, positions)!
+    expect(result).toBe(`${UNPLACED}\nlayout:\n  sensor: { x: 0, y: 40 }\n  combiner: { x: 320, y: -12 }\n`)
   })
 
   it('replaces an existing section in place', () => {
-    const text = `layout:\n  sensor: { x: 9, y: 9 }   # old\n\n${SPEC}`
+    const text = `layout:\n  sensor: { x: 9, y: 9 }   # old\n\n${UNPLACED}`
     const result = writeLayout(text, positions)!
-    expect(result).toBe(`layout:\n  sensor: { x: 0, y: 40 }\n  combiner: { x: 320, y: -12 }\n\n${SPEC}`)
+    expect(result).toBe(`layout:\n  sensor: { x: 0, y: 40 }\n  combiner: { x: 320, y: -12 }\n\n${UNPLACED}`)
   })
 
   it('is stable when written twice', () => {
-    const once = writeLayout(SPEC, positions)!
+    const once = writeLayout(UNPLACED, positions)!
     expect(writeLayout(once, positions)).toBe(once)
   })
 
   it('removes the section again without leaving a gap', () => {
-    const withLayout = writeLayout(SPEC, positions)!
-    expect(clearLayout(withLayout)).toBe(SPEC)
-    expect(clearLayout(SPEC)).toBe(SPEC)
-    const leading = `layout:\n  sensor: { x: 9, y: 9 }\n\n${SPEC}`
-    expect(clearLayout(leading)).toBe(SPEC)
+    const withLayout = writeLayout(UNPLACED, positions)!
+    expect(clearLayout(withLayout)).toBe(UNPLACED)
+    expect(clearLayout(UNPLACED)).toBe(UNPLACED)
+    const leading = `layout:\n  sensor: { x: 9, y: 9 }\n\n${UNPLACED}`
+    expect(clearLayout(leading)).toBe(UNPLACED)
   })
 
   it('writes into a document that has no nodes section yet', () => {
@@ -170,8 +181,8 @@ describe('layout', () => {
   })
 
   it('keeps sources and nodes untouched', () => {
-    const result = writeLayout(SPEC, positions)!
-    expect(sourceOf(result, 'combiner', 'a')).toBe('sensor')
-    expect([...parseSpec(result).graph!.nodes.keys()]).toEqual([...parseSpec(SPEC).graph!.nodes.keys()])
+    const result = writeLayout(UNPLACED, positions)!
+    expect(sourceOf(result, 'combiner.main')).toBe('sensor.a')
+    expect([...parseSpec(result).graph!.nodes.keys()]).toEqual([...parseSpec(UNPLACED).graph!.nodes.keys()])
   })
 })

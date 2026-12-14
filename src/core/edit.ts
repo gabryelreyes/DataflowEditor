@@ -1,7 +1,7 @@
-import { isMap, isScalar, isSeq, parseDocument, type Document, type YAMLMap, type YAMLSeq } from 'yaml'
-import { inputKey, type Graph, type WireRef, type XY } from './model'
+import { isMap, isScalar, parseDocument, type Document, type YAMLMap } from 'yaml'
+import { inputKey, refText, type Graph, type PortRef, type WireRef, type XY } from './model'
 import { parseSpec } from './parse'
-import { findEntry, formatName, nameOf, rangeOf, type Entry } from './yaml-util'
+import { entriesOf, findEntry, formatName, isNullish, rangeOf, type Entry } from './yaml-util'
 
 // Edits the canvas makes to the spec text.
 //
@@ -11,33 +11,38 @@ import { findEntry, formatName, nameOf, rangeOf, type Entry } from './yaml-util'
 // not understand), the spec is rewritten through the YAML library instead,
 // which is always correct but normalises formatting. Null means neither worked.
 
-/** Makes `wire.from` the producer of the input, replacing any previous one. */
-export function setSource(text: string, wire: WireRef): string | null {
+/** Wires `wire.from` to the input `wire.to` under `wires:`, replacing whatever fed it before. */
+export function setSource(text: string, wire: Pick<WireRef, 'from' | 'to'>): string | null {
   const before = parseSpec(text).graph
   if (!before) return null
-  const key = inputKey(wire.to, wire.type)
+  const key = inputKey(wire.to.node, wire.to.port)
   const accept = (candidate: string | null) => {
     if (candidate === null) return null
     const after = parseSpec(candidate).graph
-    return after && after.sources.get(key) === wire.from && sameExcept(before, after, { source: key })
+    const source = after?.sources.get(key)
+    return after && source && refText(source) === refText(wire.from) && sameExcept(before, after, { source: key })
       ? candidate
       : null
   }
-  return accept(targetedSource(text, wire, wire.from)) ?? accept(rebuiltSource(text, wire, wire.from))
+  return accept(targetedSource(text, wire.to, wire.from)) ?? accept(rebuiltSource(text, wire.to, wire.from))
 }
 
-/** Leaves the input without a producer. */
-export function clearSource(text: string, wire: Pick<WireRef, 'to' | 'type'>): string | null {
+/** Removes the wire of the input, leaving it open. */
+export function clearSource(text: string, input: PortRef): string | null {
   const before = parseSpec(text).graph
   if (!before) return null
-  const key = inputKey(wire.to, wire.type)
+  const key = inputKey(input.node, input.port)
   if (!before.sources.has(key)) return text
   const accept = (candidate: string | null) => {
     if (candidate === null) return null
     const after = parseSpec(candidate).graph
     return after && !after.sources.has(key) && sameExcept(before, after, { source: key }) ? candidate : null
   }
-  return accept(targetedSource(text, wire, null)) ?? accept(rebuiltSource(text, wire, null))
+  const written = refText(input)
+  return (
+    accept(targetedRemoveWires(text, (entry) => entry.name === written)) ??
+    accept(rebuiltRemoveWires(text, (entry) => entry.name === written))
+  )
 }
 
 /** Replaces the `layout` section with the given positions (rounded to whole pixels). */
@@ -74,27 +79,133 @@ export function clearLayout(text: string): string | null {
   return accept(targetedLayout(text, null)) ?? accept(rebuiltLayout(text, null))
 }
 
-// --- sources ------------------------------------------------------------------
+// --- sections -----------------------------------------------------------------
 
-function findRequires(doc: Document, node: string): unknown {
-  const nodes = findEntry(doc.contents, 'nodes')?.value
-  const def = findEntry(nodes, node)?.value
-  return findEntry(def, 'requires')?.value
+interface Section {
+  entry: Entry
+  /** Start of the line with the section's key. */
+  start: number
+  /** End of the line that holds the last of the section's content. */
+  end: number
 }
 
-function targetedSource(text: string, wire: Pick<WireRef, 'to' | 'type'>, from: string | null): string | null {
-  const requires = findRequires(parseDocument(text), wire.to)
-  if (isMap(requires)) {
-    const entry = findEntry(requires, wire.type)
-    return entry ? replaceValue(text, entry, from === null ? null : formatName(from)) : null
+/** A top-level section written as a block at the left margin. Null when it is missing or written otherwise. */
+function findSection(text: string, doc: Document, name: string): Section | null {
+  const root = doc.contents
+  if (!isMap(root) || root.flow) return null
+  const entry = findEntry(root, name)
+  const keyRange = entry && rangeOf(entry.keyNode)
+  if (!entry || !keyRange || !isScalar(entry.keyNode)) return null
+  const start = keyRange[0]
+  if (start !== 0 && text[start - 1] !== '\n') return null
+
+  // A block value's range runs on past its final newline, so step back over that first.
+  const valueRange = rangeOf(entry.value)
+  let end = Math.max(keyRange[1], valueRange?.[1] ?? 0)
+  while (end > keyRange[1] && /\s/.test(text[end - 1] ?? '')) end--
+  return { entry, start, end: lineEnd(text, end) }
+}
+
+/** Takes the section out, leaving one blank line between its neighbours. */
+function removeSection(text: string, section: Section): string {
+  const before = text.slice(0, section.start).trimEnd()
+  const after = text.slice(section.end).replace(/^\n+/, '')
+  if (before === '') return after
+  return after === '' ? `${before}\n` : `${before}\n\n${after}`
+}
+
+const lineStart = (text: string, offset: number) => text.lastIndexOf('\n', offset - 1) + 1
+
+function lineEnd(text: string, offset: number): number {
+  const end = text.indexOf('\n', offset)
+  return end === -1 ? text.length : end
+}
+
+/** Removes the lines of an entry, which must start a line of its own. */
+function removeLines(text: string, entry: Entry): string | null {
+  const keyRange = rangeOf(entry.keyNode)
+  if (!keyRange) return null
+  const from = lineStart(text, keyRange[0])
+  if (text.slice(from, keyRange[0]).trim() !== '') return null
+  const valueRange = rangeOf(entry.value)
+  let end = Math.max(keyRange[1], valueRange?.[1] ?? 0)
+  while (end > keyRange[1] && /\s/.test(text[end - 1] ?? '')) end--
+  return text.slice(0, from) + text.slice(Math.min(lineEnd(text, end) + 1, text.length))
+}
+
+// --- wires --------------------------------------------------------------------
+
+function targetedSource(text: string, to: PortRef, from: PortRef): string | null {
+  const doc = parseDocument(text)
+  const root = doc.contents
+  if (!isMap(root) || root.flow) return null
+  const key = formatName(refText(to))
+  const value = formatName(refText(from))
+
+  if (!findEntry(root, 'wires')) {
+    const nodes = findSection(text, doc, 'nodes')
+    return nodes ? splice(text, nodes.end, nodes.end, `\n\nwires:\n  ${key}: ${value}`) : null
   }
-  // A list has no room for a source, so it becomes a mapping.
-  if (isSeq(requires) && from !== null) {
-    return requires.flow
-      ? flowListToMap(text, requires, wire.type, from)
-      : blockListToMap(text, requires, wire.type, from)
+
+  const section = findSection(text, doc, 'wires')
+  if (!section) return null
+  const wires = section.entry.value
+  if (isNullish(wires)) return splice(text, section.end, section.end, `\n  ${key}: ${value}`)
+  if (!isMap(wires) || wires.flow) return null
+
+  const entry = findEntry(wires, refText(to))
+  if (entry) return replaceValue(text, entry, value)
+
+  // A new wire goes below the last one, indented like the first.
+  const first = rangeOf(wires.items[0]?.key)
+  const lead = first ? text.slice(lineStart(text, first[0]), first[0]) : '  '
+  const indent = /^[ \t]+$/.test(lead) ? lead : '  '
+  return splice(text, section.end, section.end, `\n${indent}${key}: ${value}`)
+}
+
+function rebuiltSource(text: string, to: PortRef, from: PortRef): string | null {
+  const doc = parseDocument(text)
+  if (!isMap(doc.contents)) return null
+  const wires = doc.get('wires')
+  if (isMap(wires)) wires.set(refText(to), refText(from))
+  else doc.set('wires', doc.createNode({ [refText(to)]: refText(from) }))
+  return doc.toString()
+}
+
+/** Removes the wires that `drop` picks, and the whole section when none is left. */
+function targetedRemoveWires(text: string, drop: (entry: Entry) => boolean): string | null {
+  const doc = parseDocument(text)
+  const root = doc.contents
+  if (!isMap(root) || root.flow) return null
+  if (!findEntry(root, 'wires')) return text
+
+  const section = findSection(text, doc, 'wires')
+  if (!section) return null
+  const wires = section.entry.value
+  if (isNullish(wires)) return text
+  if (!isMap(wires) || wires.flow) return null
+
+  const entries = entriesOf(wires)
+  const doomed = entries.filter(drop)
+  if (doomed.length === 0) return text
+  if (doomed.length === entries.length) return removeSection(text, section)
+
+  let result: string | null = text
+  for (const entry of doomed.reverse()) {
+    if (result !== null) result = removeLines(result, entry)
   }
-  return null
+  return result
+}
+
+function rebuiltRemoveWires(text: string, drop: (entry: Entry) => boolean): string | null {
+  const doc = parseDocument(text)
+  if (!isMap(doc.contents)) return null
+  const wires = doc.get('wires')
+  if (!isMap(wires)) return text
+  const doomed = new Set(entriesOf(wires).filter(drop).map((entry) => entry.keyNode))
+  wires.items = wires.items.filter((item) => !doomed.has(item.key))
+  if (wires.items.length === 0) doc.delete('wires')
+  return doc.toString()
 }
 
 /** Sets or removes the value of `key: value`, touching nothing else on the line. */
@@ -117,54 +228,6 @@ function replaceValue(text: string, entry: Entry, value: string | null): string 
   return splice(text, keyRange[1], keyRange[1], `: ${value}`)
 }
 
-/** `[a, b]` becomes `{ a: source, b: }`. */
-function flowListToMap(text: string, list: YAMLSeq, type: string, from: string): string | null {
-  const range = rangeOf(list)
-  const names = list.items.map(nameOf)
-  if (!range || names.some((name) => name === null)) return null
-  const parts = (names as string[]).map((name) =>
-    name === type ? `${formatName(name)}: ${formatName(from)}` : `${formatName(name)}:`,
-  )
-  return splice(text, range[0], range[1], `{ ${parts.join(', ')} }`)
-}
-
-/** Each `- a` line becomes `a:` (or `a: source`), keeping indentation and comments. */
-function blockListToMap(text: string, list: YAMLSeq, type: string, from: string): string | null {
-  let result = text
-  for (const item of [...list.items].reverse()) {
-    const name = nameOf(item)
-    const range = rangeOf(item)
-    if (name === null || !range) return null
-    let dash = range[0] - 1
-    while (dash >= 0 && (text[dash] === ' ' || text[dash] === '\t')) dash--
-    if (text[dash] !== '-') return null
-    const line = name === type ? `${formatName(name)}: ${formatName(from)}` : `${formatName(name)}:`
-    result = splice(result, dash, range[1], line)
-  }
-  return result
-}
-
-function rebuiltSource(text: string, wire: Pick<WireRef, 'to' | 'type'>, from: string | null): string | null {
-  const doc = parseDocument(text)
-  const requires = findRequires(doc, wire.to)
-  if (isSeq(requires)) {
-    const map = doc.createNode({}) as YAMLMap
-    for (const item of requires.items) {
-      const name = nameOf(item)
-      if (name === null) return null
-      map.set(name, name === wire.type ? from : null)
-    }
-    doc.setIn(['nodes', wire.to, 'requires'], map)
-  } else if (isMap(requires)) {
-    const pair = requires.items.find((item) => nameOf(item.key) === wire.type)
-    if (!pair) return null
-    pair.value = doc.createNode(from)
-  } else {
-    return null
-  }
-  return doc.toString()
-}
-
 // --- layout -------------------------------------------------------------------
 
 function layoutBlock(positions: ReadonlyMap<string, XY>): string {
@@ -179,31 +242,17 @@ function targetedLayout(text: string, positions: ReadonlyMap<string, XY> | null)
   const root = doc.contents
   if (root !== null && !(isMap(root) && !root.flow)) return null
 
-  const entry = findEntry(root, 'layout')
-  if (!entry) {
+  if (!findEntry(root, 'layout')) {
     if (positions === null) return text
     const body = text.trimEnd()
     return `${body}${body === '' ? '' : '\n\n'}${layoutBlock(positions)}\n`
   }
 
-  const keyRange = rangeOf(entry.keyNode)
-  if (!keyRange || !isScalar(entry.keyNode)) return null
-  const start = keyRange[0]
-  if (start !== 0 && text[start - 1] !== '\n') return null
-
-  // The section ends with the line that holds the last of its content. A block
-  // value's range runs on past its final newline, so step back over that first.
-  const valueRange = rangeOf(entry.value)
-  let end = Math.max(keyRange[1], valueRange?.[1] ?? 0)
-  while (end > keyRange[1] && /\s/.test(text[end - 1] ?? '')) end--
-  while (end < text.length && text[end] !== '\n') end++
-
-  if (positions !== null) return splice(text, start, end, layoutBlock(positions))
-
-  const before = text.slice(0, start).trimEnd()
-  const after = text.slice(end).replace(/^\n+/, '')
-  if (before === '') return after
-  return after === '' ? `${before}\n` : `${before}\n\n${after}`
+  const section = findSection(text, doc, 'layout')
+  if (!section) return null
+  return positions === null
+    ? removeSection(text, section)
+    : splice(text, section.start, section.end, layoutBlock(positions))
 }
 
 function rebuiltLayout(text: string, positions: ReadonlyMap<string, XY> | null): string | null {
