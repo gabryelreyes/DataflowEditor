@@ -1,7 +1,7 @@
 import { isMap, isScalar, parseDocument, type Document, type YAMLMap } from 'yaml'
-import { inputKey, refText, type Graph, type PortRef, type WireRef, type XY } from './model'
+import { emptyGraph, inputKey, parseRef, refText, type Graph, type PortRef, type WireRef, type XY } from './model'
 import { parseSpec } from './parse'
-import { entriesOf, findEntry, formatName, isNullish, rangeOf, type Entry } from './yaml-util'
+import { entriesOf, findEntry, formatName, isNullish, nameOf, rangeOf, type Entry } from './yaml-util'
 
 // Edits the canvas makes to the spec text.
 //
@@ -43,6 +43,68 @@ export function clearSource(text: string, input: PortRef): string | null {
     accept(targetedRemoveWires(text, (entry) => entry.name === written)) ??
     accept(rebuiltRemoveWires(text, (entry) => entry.name === written))
   )
+}
+
+/** What is selected on the canvas when the user presses Delete. */
+export interface Selection {
+  nodes: readonly string[]
+  /** Inputs whose wire is to be removed. */
+  inputs: readonly PortRef[]
+}
+
+/**
+ * Removes the nodes, every wire from or to them and their positions, and the
+ * wires of `inputs`, as one edit. Wires that name a removed node go even when
+ * they are in error, so nothing is left pointing at a node that is gone.
+ */
+export function deleteSelection(text: string, selection: Selection): string | null {
+  const before = parseSpec(text).graph
+  if (!before) return null
+  const nodes = new Set(selection.nodes.filter((node) => before.nodes.has(node)))
+  const inputs = new Set(selection.inputs.map(refText))
+
+  const dropWire = (entry: Entry) => {
+    if (entry.name === null) return false
+    if (inputs.has(entry.name)) return true
+    const written = nameOf(entry.value)
+    const ends = [parseRef(entry.name), written === null ? null : parseRef(written)]
+    return ends.some((end) => end !== null && nodes.has(end.node))
+  }
+  const positions = new Map([...before.positions].filter(([node]) => !nodes.has(node)))
+  const moved = positions.size !== before.positions.size
+
+  // What must be left: everything, minus the selection and what hangs on it.
+  const expected = emptyGraph()
+  for (const [node, def] of before.nodes) {
+    if (nodes.has(node)) continue
+    expected.nodes.set(node, def)
+    for (const input of def.requires) {
+      const key = inputKey(node, input.name)
+      const source = before.sources.get(key)
+      if (source && !nodes.has(source.node) && !inputs.has(refText({ node, port: input.name }))) {
+        expected.sources.set(key, source)
+      }
+    }
+  }
+  const shape = (graph: Graph) => JSON.stringify([[...graph.nodes], [...graph.sources]])
+  const accept = (candidate: string | null) => {
+    if (candidate === null) return null
+    const after = parseSpec(candidate).graph
+    return after && shape(after) === shape(expected) && samePositions(after.positions, positions) ? candidate : null
+  }
+
+  const targeted = () => {
+    let result = targetedRemoveWires(text, dropWire)
+    if (result !== null && nodes.size > 0) result = targetedRemoveNodes(result, nodes)
+    if (result !== null && moved) result = targetedLayout(result, positions.size > 0 ? positions : null)
+    return result
+  }
+  const rebuilt = () => {
+    let result = rebuiltRemoveWires(text, dropWire)
+    if (result !== null && nodes.size > 0) result = rebuiltRemoveNodes(result, nodes)
+    return result
+  }
+  return accept(targeted()) ?? accept(rebuilt())
 }
 
 /** Replaces the `layout` section with the given positions (rounded to whole pixels). */
@@ -121,8 +183,11 @@ function lineEnd(text: string, offset: number): number {
   return end === -1 ? text.length : end
 }
 
-/** Removes the lines of an entry, which must start a line of its own. */
-function removeLines(text: string, entry: Entry): string | null {
+/**
+ * Removes the lines of an entry, which must start a line of its own. With
+ * `squeeze`, an entry that stood between two blank lines leaves only one.
+ */
+function removeLines(text: string, entry: Entry, squeeze = false): string | null {
   const keyRange = rangeOf(entry.keyNode)
   if (!keyRange) return null
   const from = lineStart(text, keyRange[0])
@@ -130,7 +195,37 @@ function removeLines(text: string, entry: Entry): string | null {
   const valueRange = rangeOf(entry.value)
   let end = Math.max(keyRange[1], valueRange?.[1] ?? 0)
   while (end > keyRange[1] && /\s/.test(text[end - 1] ?? '')) end--
-  return text.slice(0, from) + text.slice(Math.min(lineEnd(text, end) + 1, text.length))
+  let head = text.slice(0, from)
+  const tail = text.slice(Math.min(lineEnd(text, end) + 1, text.length))
+  if (squeeze && head.endsWith('\n\n') && (tail === '' || tail.startsWith('\n'))) head = head.slice(0, -1)
+  return head + tail
+}
+
+// --- nodes --------------------------------------------------------------------
+
+function targetedRemoveNodes(text: string, nodes: ReadonlySet<string>): string | null {
+  const section = findSection(text, parseDocument(text), 'nodes')
+  const map = section?.entry.value
+  if (!isMap(map) || map.flow) return null
+  let result: string | null = text
+  // Last first, so the offsets of the entries still to go stay valid.
+  for (const entry of entriesOf(map).reverse()) {
+    if (result !== null && entry.name !== null && nodes.has(entry.name)) result = removeLines(result, entry, true)
+  }
+  return result
+}
+
+/** Takes the nodes out of `nodes` and `layout` through the YAML library. */
+function rebuiltRemoveNodes(text: string, nodes: ReadonlySet<string>): string | null {
+  const doc = parseDocument(text)
+  if (!isMap(doc.contents)) return null
+  for (const name of ['nodes', 'layout']) {
+    const section = doc.get(name)
+    if (!isMap(section)) continue
+    for (const node of nodes) section.delete(node)
+    if (name === 'layout' && section.items.length === 0) doc.delete('layout')
+  }
+  return doc.toString()
 }
 
 // --- wires --------------------------------------------------------------------
