@@ -58,7 +58,7 @@ export function completeAt(text: string, offset: number, graph: Graph): Suggesti
 
   if (section === 'types') {
     if (path.length === 1 && slot === 'key') {
-      const declared = declaredTypes(text)
+      const declared = writtenKeys(text, 'types')
       return list(
         [...graph.types.keys()]
           .filter((type) => !declared.has(type))
@@ -73,11 +73,14 @@ export function completeAt(text: string, offset: number, graph: Graph): Suggesti
 
   if (section === 'wires') {
     if (path.length === 1 && slot === 'key') {
+      // An input that already has a line must not get a second one: a
+      // duplicate key stops the whole spec from being read.
+      const written = writtenKeys(text, 'wires')
       const open: Suggestion[] = []
       for (const [node, def] of graph.nodes) {
         for (const input of def.requires) {
-          if (graph.sources.has(inputKey(node, input.name))) continue
           const ref = refText({ node, port: input.name })
+          if (graph.sources.has(inputKey(node, input.name)) || written.has(ref)) continue
           open.push({ label: ref, detail: input.type, insert: `${formatName(ref)}: `, chain: true })
         }
       }
@@ -124,12 +127,12 @@ export function completeAt(text: string, offset: number, graph: Graph): Suggesti
 
 const typeNames = (graph: Graph, taken: Set<string>) => [...graph.types.keys()].filter((type) => !taken.has(type))
 
-/** Type names written as keys under `types:`. Read from the text, which may not parse right now. */
-function declaredTypes(text: string): Set<string> {
+/** The keys written under a top-level section. Read from the text, which may not parse right now. */
+function writtenKeys(text: string, section: string): Set<string> {
   const declared = new Set<string>()
   let inside = false
   for (const line of text.split('\n')) {
-    if (/^\S/.test(line)) inside = /^types\s*:/.test(line)
+    if (/^\S/.test(line)) inside = line.startsWith(section) && /^\s*:/.test(line.slice(section.length))
     else if (inside) {
       const match = KEY_LINE.exec(line)
       const key = match?.[2] ?? match?.[3] ?? match?.[4]

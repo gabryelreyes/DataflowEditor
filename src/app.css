@@ -620,6 +620,11 @@ button {
   color: var(--text-muted);
 }
 
+/* On an output the name stays next to the dot, as on an input. */
+.port--out .port__type {
+  order: -1;
+}
+
 .port__tag {
   padding: 1px 5px;
   border-radius: 3px;

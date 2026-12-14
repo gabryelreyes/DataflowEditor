@@ -49,6 +49,12 @@ describe('completeAt', () => {
     expect(at(`${BASE}  fusion.left_img: |`)?.labels).toEqual(['camera.left', 'camera.right'])
   })
 
+  it('does not offer an input that already has a line under wires', () => {
+    // Picking it again would write a duplicate key, which stops the whole spec from being read.
+    expect(at(`${BASE}  fusion.pose_gps:\n  |`)?.labels).toEqual(['fusion.left_img', 'fusion.map'])
+    expect(at(`${BASE}  fusion.pose_gps: odometry.nope\n  "fusion.map":\n  |`)?.labels).toEqual(['fusion.left_img'])
+  })
+
   it('narrows to the word being typed', () => {
     const result = at(`${BASE}  fusion.pose_gps: g|`)
     expect(result?.word).toBe('g')
