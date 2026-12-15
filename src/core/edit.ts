@@ -1,4 +1,4 @@
-import { isMap, isScalar, parseDocument, type Document, type YAMLMap } from 'yaml'
+import { isMap, isScalar, isSeq, parseDocument, type Document, type YAMLMap } from 'yaml'
 import {
   emptyGraph,
   findPort,
@@ -60,6 +60,8 @@ export interface Selection {
   nodes: readonly string[]
   /** Inputs whose wire is to be removed. */
   inputs: readonly PortRef[]
+  /** Groups to dissolve. Their nodes stay, unless they are among `nodes`. */
+  groups?: readonly string[]
 }
 
 /**
@@ -81,10 +83,23 @@ export function deleteSelection(text: string, selection: Selection): string | nu
     return ends.some((end) => end !== null && nodes.has(end.node))
   }
   const positions = new Map([...before.positions].filter(([node]) => !nodes.has(node)))
-  const moved = positions.size !== before.positions.size
+
+  // The groups that are left: without the nodes that go, the groups that are
+  // dissolved, and the groups this leaves empty.
+  const dissolved = new Set(selection.groups)
+  const groups = new Map<string, string[]>()
+  for (const [group, members] of before.groups) {
+    const left = members.filter((member) => !nodes.has(member))
+    if (!dissolved.has(group) && (left.length > 0 || members.length === 0)) groups.set(group, left)
+  }
+  const regrouped = !sameGroups(groups, before.groups)
+  // Positions in a group are offsets from the box around its nodes, so they
+  // are written again whenever a group changes.
+  const moved = positions.size !== before.positions.size || (regrouped && positions.size > 0)
 
   // What must be left: everything, minus the selection and what hangs on it.
   const expected = emptyGraph()
+  expected.groups = groups
   for (const [node, def] of before.nodes) {
     if (nodes.has(node)) continue
     expected.nodes.set(node, def)
@@ -96,22 +111,26 @@ export function deleteSelection(text: string, selection: Selection): string | nu
       }
     }
   }
-  const shape = (graph: Graph) => JSON.stringify([[...graph.nodes], sortedSources(graph)])
+  const shape = (graph: Graph) => JSON.stringify([[...graph.nodes], sortedSources(graph), [...graph.groups]])
   const accept = (candidate: string | null) => {
     if (candidate === null) return null
     const after = parseSpec(candidate).graph
     return after && shape(after) === shape(expected) && samePositions(after.positions, positions) ? candidate : null
   }
+  const layout = positions.size > 0 ? layoutEntries(groups, positions) : null
 
   const targeted = () => {
     let result = targetedRemoveWires(text, dropWire)
     if (result !== null && nodes.size > 0) result = targetedRemoveNodes(result, nodes)
-    if (result !== null && moved) result = targetedLayout(result, positions.size > 0 ? positions : null)
+    if (result !== null && regrouped) result = targetedGroups(result, before.groups, groups)
+    if (result !== null && moved) result = targetedLayout(result, layout)
     return result
   }
   const rebuilt = () => {
     let result = rebuiltRemoveWires(text, dropWire)
     if (result !== null && nodes.size > 0) result = rebuiltRemoveNodes(result, nodes)
+    if (result !== null && regrouped) result = rebuiltGroups(result, groups)
+    if (result !== null && moved) result = rebuiltLayout(result, layout)
     return result
   }
   return accept(targeted()) ?? accept(rebuilt())
@@ -128,7 +147,8 @@ export function renameNode(text: string, from: string, to: string): string | nul
   const before = parseSpec(text).graph
   if (!before?.nodes.has(from)) return null
   if (to === from) return text
-  if (to === '' || to.includes('.') || before.nodes.has(to)) return null
+  // Groups and nodes share the keys of `layout`.
+  if (to === '' || to.includes('.') || before.nodes.has(to) || before.groups.has(to)) return null
 
   const swap = (node: string) => (node === from ? to : node)
   const expected = renamed(before, (ref) => ({ node: swap(ref.node), port: ref.port }))
@@ -146,6 +166,12 @@ export function renameNode(text: string, from: string, to: string): string | nul
   }
   const place = findEntry(findEntry(root, 'layout')?.value, from)
   if (place) rename(edits, place.keyNode, to)
+  const groups = findEntry(root, 'groups')?.value
+  for (const group of isMap(groups) ? entriesOf(groups) : []) {
+    for (const member of isSeq(group.value) ? group.value.items : []) {
+      if (nameOf(member) === from) rename(edits, member, to)
+    }
+  }
 
   return checked(replaceAll(text, edits), expected)
 }
@@ -190,7 +216,52 @@ export function renamePort(text: string, port: PortRef, side: PortSide, to: stri
   return checked(replaceAll(typed, edits), expected)
 }
 
-/** Replaces the `layout` section with the given positions (rounded to whole pixels). */
+/**
+ * The lines of `layout` for nodes at the given places on the canvas, in the
+ * order they are written: each group with a placed node, followed by its nodes;
+ * then the nodes that are in no group.
+ *
+ * A group is placed at the top-left corner of the box around its nodes, and
+ * its nodes at their offset from that corner. All in whole pixels.
+ */
+export function layoutEntries(
+  groups: ReadonlyMap<string, readonly string[]>,
+  positions: ReadonlyMap<string, XY>,
+): Map<string, XY> {
+  const at = (node: string) => {
+    const position = positions.get(node)
+    return position && { x: Math.round(position.x), y: Math.round(position.y) }
+  }
+  const entries = new Map<string, XY>()
+  const grouped = new Set<string>()
+  for (const [group, members] of groups) {
+    const placed = members.flatMap((member) => {
+      const position = at(member)
+      return position ? [{ member, position }] : []
+    })
+    if (placed.length === 0) continue
+    const corner = {
+      x: Math.min(...placed.map(({ position }) => position.x)),
+      y: Math.min(...placed.map(({ position }) => position.y)),
+    }
+    entries.set(group, corner)
+    for (const { member, position } of placed) {
+      entries.set(member, { x: position.x - corner.x, y: position.y - corner.y })
+      grouped.add(member)
+    }
+  }
+  for (const node of positions.keys()) {
+    const position = at(node)
+    if (position && !grouped.has(node)) entries.set(node, position)
+  }
+  return entries
+}
+
+/**
+ * Replaces the `layout` section so that the nodes are at the given places on
+ * the canvas (rounded to whole pixels). Nodes in a group are written relative
+ * to it; see `layoutEntries`.
+ */
 export function writeLayout(text: string, positions: ReadonlyMap<string, XY>): string | null {
   const before = parseSpec(text).graph
   if (!before) return null
@@ -207,7 +278,8 @@ export function writeLayout(text: string, positions: ReadonlyMap<string, XY>): s
       ? candidate
       : null
   }
-  return accept(targetedLayout(text, wanted)) ?? accept(rebuiltLayout(text, wanted))
+  const entries = layoutEntries(before.groups, wanted)
+  return accept(targetedLayout(text, entries)) ?? accept(rebuiltLayout(text, entries))
 }
 
 /** Removes the `layout` section, returning the diagram to automatic layout. */
@@ -253,10 +325,12 @@ const wireEntries = (root: unknown): Entry[] => {
 function renamed(graph: Graph, to: (ref: PortRef, side: PortSide) => PortRef): Graph {
   const result = emptyGraph()
   result.types = graph.types
+  const nodeName = (node: string) => to({ node, port: '' }, 'requires').node // only the node part matters here
+  for (const [group, members] of graph.groups) result.groups.set(group, members.map(nodeName))
   for (const [node, def] of graph.nodes) {
     const ports = (side: PortSide) =>
       def[side].map((port) => ({ name: to({ node, port: port.name }, side).port, type: port.type }))
-    const name = to({ node, port: '' }, 'requires').node // only the node part matters here
+    const name = nodeName(node)
     result.nodes.set(name, { requires: ports('requires'), produces: ports('produces') })
     const position = graph.positions.get(node)
     if (position) result.positions.set(name, position)
@@ -279,6 +353,7 @@ function checked(candidate: string, expected: Graph): string | null {
       [...graph.types],
       [...graph.nodes],
       sortedSources(graph),
+      [...graph.groups],
     ])
   const after = parseSpec(candidate).graph
   return after && shape(after) === shape(expected) && samePositions(after.positions, expected.positions)
@@ -468,6 +543,97 @@ function replaceValue(text: string, entry: Entry, value: string | null): string 
   return splice(text, keyRange[1], keyRange[1], `: ${value}`)
 }
 
+// --- groups -------------------------------------------------------------------
+
+const sameList = (a: readonly string[] | undefined, b: readonly string[] | undefined) =>
+  a !== undefined && b !== undefined && a.length === b.length && a.every((item, index) => item === b[index])
+
+export function sameGroups(
+  a: ReadonlyMap<string, readonly string[]>,
+  b: ReadonlyMap<string, readonly string[]>,
+): boolean {
+  return a.size === b.size && [...a].every(([group, members]) => sameList(members, b.get(group)))
+}
+
+const groupList = (members: readonly string[]) => `[${members.map(formatName).join(', ')}]`
+
+/**
+ * Makes the `groups` section list the groups `wanted`, given that it reads as
+ * `before` now. A group whose nodes stay the same keeps its line as it is; one
+ * whose nodes change gets its list replaced; one that is gone loses its line;
+ * a new one gets a line at the end. The section comes and goes with its
+ * groups: a new one is put after the wires. Lines that are in error, and so
+ * were never groups, are left alone.
+ */
+export function targetedGroups(
+  text: string,
+  before: ReadonlyMap<string, readonly string[]>,
+  wanted: ReadonlyMap<string, readonly string[]>,
+): string | null {
+  const added = [...wanted].filter(([group]) => !before.has(group))
+  const lines = (indent: string) =>
+    added.map(([group, members]) => `\n${indent}${formatName(group)}: ${groupList(members)}`).join('')
+
+  let doc = parseDocument(text)
+  if (!isMap(doc.contents) || doc.contents.flow) return null
+  if (!findEntry(doc.contents, 'groups')) {
+    if (added.length === 0) return text
+    const above = findSection(text, doc, 'wires') ?? findSection(text, doc, 'nodes')
+    return above ? splice(text, above.end, above.end, `\n\ngroups:${lines('  ')}`) : null
+  }
+
+  let section = findSection(text, doc, 'groups')
+  if (!section) return null
+  if (!isNullish(section.entry.value) && !(isMap(section.entry.value) && !section.entry.value.flow)) return null
+  const entries = isMap(section.entry.value) ? entriesOf(section.entry.value) : []
+  if (wanted.size === 0 && entries.every((entry) => entry.name !== null && before.has(entry.name))) {
+    return removeSection(text, section)
+  }
+
+  // Last first, so the offsets of the entries still to go stay valid.
+  let result: string | null = text
+  let indent = '  '
+  for (const entry of [...entries].reverse()) {
+    const keyRange = rangeOf(entry.keyNode)
+    if (keyRange) indent = text.slice(lineStart(text, keyRange[0]), keyRange[0])
+    if (result === null || entry.name === null || !before.has(entry.name)) continue
+    const members = wanted.get(entry.name)
+    if (members === undefined) result = removeLines(result, entry)
+    else if (!sameList(members, before.get(entry.name))) result = replaceList(result, entry, groupList(members))
+  }
+  if (result === null || added.length === 0) return result
+
+  doc = parseDocument(result)
+  section = findSection(result, doc, 'groups')
+  return section ? splice(result, section.end, section.end, lines(/^[ \t]+$/.test(indent) ? indent : '  ')) : null
+}
+
+/** Replaces everything after `key:` up to the end of its value with the list, keeping a comment after it. */
+function replaceList(text: string, entry: Entry, list: string): string | null {
+  const keyRange = rangeOf(entry.keyNode)
+  if (!keyRange) return null
+  let colon = keyRange[1]
+  while (text[colon] === ' ' || text[colon] === '\t') colon++
+  if (text[colon] !== ':') return null
+  let end = Math.max(colon + 1, rangeOf(entry.value)?.[1] ?? 0)
+  while (end > colon + 1 && /\s/.test(text[end - 1] ?? '')) end--
+  return splice(text, colon + 1, end, ` ${list}`)
+}
+
+/** Writes the `groups` section through the YAML library. */
+export function rebuiltGroups(text: string, wanted: ReadonlyMap<string, readonly string[]>): string | null {
+  const doc = parseDocument(text)
+  if (!isMap(doc.contents)) return null
+  if (wanted.size === 0) {
+    doc.delete('groups')
+  } else {
+    const groups = doc.createNode(Object.fromEntries(wanted)) as YAMLMap
+    for (const item of groups.items) if (isSeq(item.value)) item.value.flow = true
+    doc.set('groups', groups)
+  }
+  return doc.toString()
+}
+
 // --- layout -------------------------------------------------------------------
 
 function layoutBlock(positions: ReadonlyMap<string, XY>): string {
@@ -529,6 +695,7 @@ function sameExcept(a: Graph, b: Graph, changed: { source?: string; layout?: boo
       [...graph.types],
       [...graph.nodes],
       [...graph.sources].filter(([key]) => key !== changed.source),
+      [...graph.groups],
     ])
   if (shape(a) !== shape(b)) return false
   return changed.layout === true || samePositions(a.positions, b.positions)

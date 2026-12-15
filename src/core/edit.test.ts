@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { clearLayout, clearSource, deleteSelection, renameNode, renamePort, setSource, writeLayout } from './edit'
+import {
+  clearLayout,
+  clearSource,
+  deleteSelection,
+  layoutEntries,
+  renameNode,
+  renamePort,
+  setSource,
+  writeLayout,
+} from './edit'
 import { inputKey, parseRef, refText, type PortRef } from './model'
 import { parseSpec } from './parse'
 
@@ -391,5 +400,124 @@ describe('renamePort', () => {
     expect(renamePort(SPEC, ref('combiner.main'), 'requires', 'main')).toBe(SPEC)
     // An input may share its name with an output of the node.
     expect(renamePort(SPEC, ref('combiner.main'), 'requires', 'c')).not.toBeNull()
+  })
+})
+
+const GROUPED = `nodes:
+  a: { produces: { t: t } }
+  b: { requires: { t: t } }
+  c: { requires: { t: t } }
+
+wires:
+  b.t: a.t
+
+groups:
+  g: [a, b]   # the pair
+`
+/** Where the nodes are on the canvas, in the order `layout` lists them. */
+const placesOf = (text: string) => [...parseSpec(text).graph!.positions]
+
+describe('layout with groups', () => {
+  it('lists a group, then its members as offsets, then loose nodes', () => {
+    const entries = layoutEntries(
+      new Map([['g', ['a', 'b']]]),
+      new Map([
+        ['c', { x: 5, y: 5 }],
+        ['a', { x: 110.4, y: 60 }],
+        ['b', { x: 100, y: 90.6 }],
+      ]),
+    )
+    expect([...entries]).toEqual([
+      ['g', { x: 100, y: 60 }],
+      ['a', { x: 10, y: 0 }],
+      ['b', { x: 0, y: 31 }],
+      ['c', { x: 5, y: 5 }],
+    ])
+  })
+
+  it('leaves out a group none of whose members has a position', () => {
+    expect([...layoutEntries(new Map([['g', ['a']]]), new Map([['c', { x: 1, y: 2 }]]))]).toEqual([['c', { x: 1, y: 2 }]])
+  })
+
+  it('writes canvas positions so that they read back the same', () => {
+    const wanted = new Map([
+      ['a', { x: 100, y: 60 }],
+      ['b', { x: 400, y: 20 }],
+      ['c', { x: 0, y: 300 }],
+    ])
+    const result = writeLayout(GROUPED, wanted)!
+    expect(result).toBe(
+      `${GROUPED}\nlayout:\n  g: { x: 100, y: 20 }\n  a: { x: 0, y: 40 }\n  b: { x: 300, y: 0 }\n  c: { x: 0, y: 300 }\n`,
+    )
+    expect(new Map(placesOf(result))).toEqual(wanted)
+  })
+
+  it('moving a group changes only its own line', () => {
+    const placed = writeLayout(GROUPED, new Map([['a', { x: 100, y: 60 }], ['b', { x: 400, y: 20 }]]))!
+    const moved = writeLayout(placed, new Map([['a', { x: 150, y: 70 }], ['b', { x: 450, y: 30 }]]))!
+    expect(changedLines(placed, moved)).toEqual([['  g: { x: 100, y: 20 }', '  g: { x: 150, y: 30 }']])
+  })
+})
+
+describe('node edits in a spec with groups', () => {
+  const PLACED = writeLayout(
+    GROUPED,
+    new Map([
+      ['a', { x: 100, y: 60 }],
+      ['b', { x: 400, y: 20 }],
+      ['c', { x: 0, y: 300 }],
+    ]),
+  )!
+
+  it('a wire edit leaves groups alone', () => {
+    expect(setSource(PLACED, wire('a.t', 'c.t'))).toContain('  g: [a, b]   # the pair\n')
+  })
+
+  it('deleting a node takes it out of its group and keeps the others in place', () => {
+    const result = deleteSelection(PLACED, { nodes: ['b'], inputs: [] })!
+    expect(result).toContain('  g: [a]   # the pair\n')
+    expect(placesOf(result)).toEqual([
+      ['a', { x: 100, y: 60 }],
+      ['c', { x: 0, y: 300 }],
+    ])
+  })
+
+  it('deleting the last node of a group removes the group, its position and an emptied section', () => {
+    const result = deleteSelection(PLACED, { nodes: ['a', 'b'], inputs: [] })!
+    expect(result).not.toContain('groups:')
+    expect(result).toContain('layout:\n  c: { x: 0, y: 300 }\n')
+  })
+
+  it('deleting a loose node leaves the groups section as it is', () => {
+    const result = deleteSelection(PLACED, { nodes: ['c'], inputs: [] })!
+    expect(result).toContain('groups:\n  g: [a, b]   # the pair\n\nlayout:\n  g: { x: 100, y: 20 }\n')
+  })
+
+  it('dissolving a group keeps its nodes where they are', () => {
+    const result = deleteSelection(PLACED, { nodes: [], inputs: [], groups: ['g'] })!
+    expect(parseSpec(result).graph!.groups.size).toBe(0)
+    expect(new Map(placesOf(result))).toEqual(new Map(placesOf(PLACED)))
+    expect(result).toContain('  a: { x: 100, y: 60 }\n')
+  })
+
+  it('dissolving a group without saved positions writes none', () => {
+    const result = deleteSelection(GROUPED, { nodes: [], inputs: [], groups: ['g'] })!
+    expect(result).toBe(GROUPED.slice(0, GROUPED.indexOf('\ngroups:')))
+  })
+
+  it('takes a group and its members in one go', () => {
+    const result = deleteSelection(PLACED, { nodes: ['a', 'b'], inputs: [], groups: ['g'] })!
+    expect([...parseSpec(result).graph!.nodes.keys()]).toEqual(['c'])
+    expect(result).not.toContain('groups:')
+  })
+
+  it('renames a node inside its group and its position', () => {
+    const result = renameNode(PLACED, 'a', 'front camera')!
+    expect(result).toContain('  g: ["front camera", b]   # the pair\n')
+    expect(placesOf(result)[0]).toEqual(['front camera', { x: 100, y: 60 }])
+  })
+
+  it('refuses to give a node the name of a group', () => {
+    expect(renameNode(PLACED, 'c', 'g')).toBeNull()
   })
 })
