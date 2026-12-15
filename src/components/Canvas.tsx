@@ -43,11 +43,13 @@ const edgeTypes = { wire: WireEdge }
 interface CanvasProps {
   /** The text currently has errors, so the canvas shows the last valid version and takes no edits. */
   readOnly: boolean
+  /** Whether the list of types is on the canvas. */
+  showLegend: boolean
   onSavePositions: (positions: Map<string, XY>) => void
   onClearLayout: () => void
 }
 
-export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps) {
+export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }: CanvasProps) {
   const { graph, focusType, setFocusType, connect, remove } = useGraph()
   const flow = useReactFlow()
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
@@ -291,7 +293,7 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
         <Controls showInteractive={false} />
         <MiniMap pannable zoomable nodeBorderRadius={4} />
 
-        {graph.types.size > 0 && (
+        {showLegend && graph.types.size > 0 && (
           <Panel position="top-left" className="legend">
             <h2 className="legend__title">Types</h2>
             <ul className="legend__list" onMouseLeave={() => setFocusType(null)}>

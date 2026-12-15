@@ -39,6 +39,7 @@ export function App() {
   } = useDocument()
   const [focusType, setFocusType] = useState<string | null>(null)
   const [showText, setShowText] = useState(true)
+  const [showLegend, setShowLegend] = useState(true)
   // Kept here, so the panel stays minimized when another document is opened.
   const [panelMinimized, setPanelMinimized] = useState(false)
   const editor = useRef<CodeEditorHandle>(null)
@@ -197,6 +198,15 @@ export function App() {
             <span className="toolbar__sep" />
             <button
               type="button"
+              className={`btn btn--ghost${showLegend ? ' is-on' : ''}`}
+              aria-pressed={showLegend}
+              title="Show or hide the list of types on the canvas"
+              onClick={() => setShowLegend((visible) => !visible)}
+            >
+              Legend
+            </button>
+            <button
+              type="button"
               className={`btn btn--ghost${showText ? ' is-on' : ''}`}
               aria-pressed={showText}
               onClick={() => setShowText((visible) => !visible)}
@@ -234,6 +244,7 @@ export function App() {
             <Canvas
               key={state.revision}
               readOnly={!state.valid}
+              showLegend={showLegend}
               onSavePositions={savePositions}
               onClearLayout={discardLayout}
             />
