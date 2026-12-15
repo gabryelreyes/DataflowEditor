@@ -82,8 +82,6 @@ export function deleteSelection(text: string, selection: Selection): string | nu
     const ends = [parseRef(entry.name), written === null ? null : parseRef(written)]
     return ends.some((end) => end !== null && nodes.has(end.node))
   }
-  const positions = new Map([...before.positions].filter(([node]) => !nodes.has(node)))
-
   // The groups that are left: without the nodes that go, the groups that are
   // dissolved, and the groups this leaves empty.
   const dissolved = new Set(selection.groups)
@@ -93,6 +91,10 @@ export function deleteSelection(text: string, selection: Selection): string | nu
     if (!dissolved.has(group) && (left.length > 0 || members.length === 0)) groups.set(group, left)
   }
   const regrouped = !sameGroups(groups, before.groups)
+  const positions = inWholeGroups(
+    groups,
+    new Map([...before.positions].filter(([node]) => !nodes.has(node))),
+  )
   // Positions in a group are offsets from the box around its nodes, so they
   // are written again whenever a group changes.
   const moved = positions.size !== before.positions.size || (regrouped && positions.size > 0)
@@ -222,16 +224,15 @@ export function renamePort(text: string, port: PortRef, side: PortSide, to: stri
  * then the nodes that are in no group.
  *
  * A group is placed at the top-left corner of the box around its nodes, and
- * its nodes at their offset from that corner. All in whole pixels.
+ * its nodes at their offset from that corner, in whole pixels. The nodes in no
+ * group are written as given.
  */
 export function layoutEntries(
   groups: ReadonlyMap<string, readonly string[]>,
   positions: ReadonlyMap<string, XY>,
 ): Map<string, XY> {
-  const at = (node: string) => {
-    const position = positions.get(node)
-    return position && { x: Math.round(position.x), y: Math.round(position.y) }
-  }
+  const places = inWholeGroups(groups, positions)
+  const at = (node: string) => places.get(node)
   const entries = new Map<string, XY>()
   const grouped = new Set<string>()
   for (const [group, members] of groups) {
@@ -255,6 +256,25 @@ export function layoutEntries(
     if (position && !grouped.has(node)) entries.set(node, position)
   }
   return entries
+}
+
+/**
+ * The positions with the nodes of groups moved to whole pixels: a group and
+ * the offsets in it are written as whole numbers, which add up exactly when
+ * they are read back.
+ */
+function inWholeGroups(
+  groups: ReadonlyMap<string, readonly string[]>,
+  positions: ReadonlyMap<string, XY>,
+): Map<string, XY> {
+  const result = new Map(positions)
+  for (const members of groups.values()) {
+    for (const member of members) {
+      const position = positions.get(member)
+      if (position) result.set(member, { x: Math.round(position.x), y: Math.round(position.y) })
+    }
+  }
+  return result
 }
 
 /**

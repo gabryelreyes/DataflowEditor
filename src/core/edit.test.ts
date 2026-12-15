@@ -511,6 +511,34 @@ describe('node edits in a spec with groups', () => {
     expect(result).not.toContain('groups:')
   })
 
+  describe('positions that are not whole pixels', () => {
+    const LOOSE = 'nodes:\n  a: {}\n  b: {}\n  c: {}\nlayout:\n  a: { x: 10.5, y: 0 }\n  b: { x: 200, y: 0.25 }\n  c: { x: 400, y: 0 }\n'
+    const FRAMED = `nodes:\n  a: {}\n  b: {}\n  c: {}\ngroups:\n  g: [a, b]\nlayout:\n  g: { x: 100.5, y: 60 }\n  a: { x: 0, y: 0 }\n  b: { x: 0.25, y: 90 }\n  c: { x: 400.75, y: 0 }\n`
+
+    it('deleting a node leaves the other positions as they were written', () => {
+      expect(deleteSelection(LOOSE, { nodes: ['c'], inputs: [] })).toBe(
+        'nodes:\n  a: {}\n  b: {}\nlayout:\n  a: { x: 10.5, y: 0 }\n  b: { x: 200, y: 0.25 }\n',
+      )
+    })
+
+    it('dissolving a group keeps its nodes where they are', () => {
+      const result = deleteSelection(FRAMED, { nodes: [], inputs: [], groups: ['g'] })
+      expect(result).not.toBeNull()
+      expect(new Map(placesOf(result!))).toEqual(new Map(placesOf(FRAMED)))
+    })
+
+    it('deleting a member of a group puts the rest of the group on whole pixels', () => {
+      const result = deleteSelection(FRAMED, { nodes: ['a'], inputs: [] })
+      expect(result).not.toBeNull()
+      expect(new Map(placesOf(result!))).toEqual(
+        new Map([
+          ['b', { x: 101, y: 150 }],
+          ['c', { x: 400.75, y: 0 }],
+        ]),
+      )
+    })
+  })
+
   it('renames a node inside its group and its position', () => {
     const result = renameNode(PLACED, 'a', 'front camera')!
     expect(result).toContain('  g: ["front camera", b]   # the pair\n')
