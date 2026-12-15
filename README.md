@@ -63,7 +63,7 @@ Rules:
 | See the whole diagram | The fit button, bottom left. Nodes are kept out from under the legend |
 | See what a node is wired to | Select it: its wires, the nodes they lead to and the ports they end at stand out, the rest is dimmed |
 | Tidy the text | "Format" (`Shift+Alt+F`): uniform spacing, and the ports of each node in alphabetical order |
-| Undo a canvas change | `Ctrl+Z` in the text editor |
+| Undo or redo any change | `Ctrl+Z` / `Ctrl+Shift+Z`, on the canvas or in the text editor |
 | Look up the spec syntax | "Syntax" tab next to Problems |
 | See a worked example | "Sample" in the toolbar opens the built-in robot diagram |
 | Get a picture of the diagram | "Export SVG" or "Export PNG" in the toolbar |

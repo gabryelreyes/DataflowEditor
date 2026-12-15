@@ -9,7 +9,7 @@ import {
   type CompletionContext,
   type CompletionResult,
 } from '@codemirror/autocomplete'
-import { indentWithTab } from '@codemirror/commands'
+import { indentWithTab, redo, undo } from '@codemirror/commands'
 import { yaml } from '@codemirror/lang-yaml'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { lintGutter, setDiagnostics, type Diagnostic as EditorDiagnostic } from '@codemirror/lint'
@@ -104,6 +104,9 @@ const external = Annotation.define<boolean>()
 export interface CodeEditorHandle {
   /** Selects a range of the text and scrolls it into view. */
   reveal: (from: number, to: number) => void
+  /** Takes back the last change to the text, wherever it was made; the focus stays where it is. */
+  undo: () => void
+  redo: () => void
 }
 
 interface CodeEditorProps {
@@ -222,6 +225,12 @@ export function CodeEditor({ value, onChange, onFormat, diagnostics, graph, ref 
           effects: EditorView.scrollIntoView(anchor, { y: 'center' }),
         })
         view.focus()
+      },
+      undo() {
+        if (viewRef.current) undo(viewRef.current)
+      },
+      redo() {
+        if (viewRef.current) redo(viewRef.current)
       },
     }),
     [],

@@ -22,6 +22,10 @@ import { exportImage, type ImageFormat } from './export/export'
 import { GraphContext, type GraphContextValue } from './graph-context'
 import { useDocument } from './useDocument'
 
+/** True for anything the user types text into, which then has an undo of its own. */
+const isTextField = (target: EventTarget | null) =>
+  target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select'))
+
 export function App() {
   const flow = useReactFlow()
   const {
@@ -123,9 +127,17 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      if (!event.ctrlKey && !event.metaKey) return
+      const key = event.key.toLowerCase()
+      if (key === 's') {
         event.preventDefault()
         void save()
+      } else if ((key === 'z' || key === 'y') && !isTextField(event.target)) {
+        // The history is the text editor's. It answers these keys itself while
+        // it has the focus; anywhere else, such as on the canvas, they are passed on.
+        event.preventDefault()
+        if (key === 'y' || event.shiftKey) editor.current?.redo()
+        else editor.current?.undo()
       }
     }
     window.addEventListener('keydown', onKeyDown)
