@@ -19,12 +19,13 @@ import { FALLBACK_COLOR } from '../core/colors'
 import {
   deriveWires,
   findPort,
+  highlightFor,
   layoutSignature,
   possibleWires,
   type Graph,
   type XY,
 } from '../core/model'
-import { useGraph } from '../graph-context'
+import { HighlightContext, useGraph } from '../graph-context'
 import { handlePort, inHandle, outHandle, UNPLACED } from '../handles'
 import { clearWires, layoutGraph, type LayoutEdge, type LayoutNode, type LayoutPort } from '../layout'
 import { PortNode } from './PortNode'
@@ -61,6 +62,16 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
 
   const wires = useMemo(() => deriveWires(graph), [graph])
 
+  // Selecting nodes brings out their wires and what those lead to.
+  const selectedKey = nodes
+    .filter((node) => node.selected)
+    .map((node) => node.id)
+    .join('\n')
+  const highlight = useMemo(
+    () => highlightFor(wires, new Set(selectedKey === '' ? [] : selectedKey.split('\n'))),
+    [wires, selectedKey],
+  )
+
   const unplacedKey = nodes
     .filter((node) => node.className === UNPLACED)
     .map((node) => node.id)
@@ -69,7 +80,8 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
     const unplaced = new Set(unplacedKey === '' ? [] : unplacedKey.split('\n'))
     return wires.map((wire) => {
       const confirmed = wire.kind === 'confirmed'
-      const dimmed = focusType !== null && focusType !== wire.type
+      const linked = highlight !== null && highlight.wires.has(wire.id)
+      const dimmed = (focusType !== null && focusType !== wire.type) || (highlight !== null && !linked)
       return {
         id: wire.id,
         type: 'wire',
@@ -78,15 +90,15 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
         sourceHandle: outHandle(wire.from.port),
         targetHandle: inHandle(wire.to.port),
         data: { wire, color: graph.types.get(wire.type)?.color ?? FALLBACK_COLOR },
-        className: `wire wire--${wire.kind}${dimmed ? ' is-dimmed' : ''}`,
+        className: `wire wire--${wire.kind}${dimmed ? ' is-dimmed' : ''}${linked ? ' is-linked' : ''}`,
         hidden: unplaced.has(wire.from.node) || unplaced.has(wire.to.node),
         selected: confirmed && selectedWires.has(wire.id),
         selectable: confirmed,
         deletable: confirmed && !readOnly,
-        zIndex: confirmed ? 1 : 0,
+        zIndex: (confirmed ? 1 : 0) + (linked ? 2 : 0),
       }
     })
-  }, [wires, graph, focusType, selectedWires, unplacedKey, readOnly])
+  }, [wires, graph, focusType, highlight, selectedWires, unplacedKey, readOnly])
 
   const onEdgesChange = useCallback<OnEdgesChange<WireEdgeType>>(
     (changes) => {
@@ -248,88 +260,90 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
   )
 
   return (
-    <ReactFlow
-      className="canvas"
-      forceColorMode="dark"
-      nodes={nodes}
-      edges={edges}
-      nodeTypes={nodeTypes}
-      edgeTypes={edgeTypes}
-      onNodesChange={onNodesChange}
-      onEdgesChange={onEdgesChange}
-      onEdgeClick={onEdgeClick}
-      onConnect={onConnect}
-      onBeforeDelete={onBeforeDelete}
-      onNodeDragStart={(_event, _node, dragged) => rememberStart(dragged)}
-      onNodeDragStop={(_event, _node, dragged) => savePositions(dragged)}
-      onSelectionDragStart={(_event, dragged) => rememberStart(dragged)}
-      onSelectionDragStop={(_event, dragged) => savePositions(dragged)}
-      isValidConnection={isValidConnection}
-      connectionLineComponent={DragWire}
-      connectionRadius={28}
-      minZoom={0.2}
-      maxZoom={2}
-      deleteKeyCode={['Backspace', 'Delete']}
-      nodesConnectable={!readOnly}
-      nodesDraggable={!readOnly}
-      nodesFocusable={false}
-    >
-      <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} />
-      <Controls showInteractive={false} />
-      <MiniMap pannable zoomable nodeBorderRadius={4} />
+    <HighlightContext.Provider value={highlight}>
+      <ReactFlow
+        className="canvas"
+        forceColorMode="dark"
+        nodes={nodes}
+        edges={edges}
+        nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onEdgeClick={onEdgeClick}
+        onConnect={onConnect}
+        onBeforeDelete={onBeforeDelete}
+        onNodeDragStart={(_event, _node, dragged) => rememberStart(dragged)}
+        onNodeDragStop={(_event, _node, dragged) => savePositions(dragged)}
+        onSelectionDragStart={(_event, dragged) => rememberStart(dragged)}
+        onSelectionDragStop={(_event, dragged) => savePositions(dragged)}
+        isValidConnection={isValidConnection}
+        connectionLineComponent={DragWire}
+        connectionRadius={28}
+        minZoom={0.2}
+        maxZoom={2}
+        deleteKeyCode={['Backspace', 'Delete']}
+        nodesConnectable={!readOnly}
+        nodesDraggable={!readOnly}
+        nodesFocusable={false}
+      >
+        <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} />
+        <Controls showInteractive={false} />
+        <MiniMap pannable zoomable nodeBorderRadius={4} />
 
-      {graph.types.size > 0 && (
-        <Panel position="top-left" className="legend">
-          <h2 className="legend__title">Types</h2>
-          <ul className="legend__list" onMouseLeave={() => setFocusType(null)}>
-            {[...graph.types].map(([name, def]) => (
-              <li
-                key={name}
-                className={`legend__item${focusType === name ? ' is-active' : ''}`}
-                onMouseEnter={() => setFocusType(name)}
-              >
-                <span className="legend__dot" style={{ background: def.color }} />
-                {name}
-              </li>
-            ))}
-          </ul>
-        </Panel>
-      )}
+        {graph.types.size > 0 && (
+          <Panel position="top-left" className="legend">
+            <h2 className="legend__title">Types</h2>
+            <ul className="legend__list" onMouseLeave={() => setFocusType(null)}>
+              {[...graph.types].map(([name, def]) => (
+                <li
+                  key={name}
+                  className={`legend__item${focusType === name ? ' is-active' : ''}`}
+                  onMouseEnter={() => setFocusType(name)}
+                >
+                  <span className="legend__dot" style={{ background: def.color }} />
+                  {name}
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        )}
 
-      <Panel position="top-right">
-        <button
-          type="button"
-          className="btn"
-          disabled={readOnly || graph.nodes.size === 0}
-          title={pinned ? 'Discard the saved positions and arrange the nodes automatically' : 'Arrange the nodes again'}
-          onClick={relayout}
-        >
-          Auto-layout
-        </button>
-      </Panel>
+        <Panel position="top-right">
+          <button
+            type="button"
+            className="btn"
+            disabled={readOnly || graph.nodes.size === 0}
+            title={pinned ? 'Discard the saved positions and arrange the nodes automatically' : 'Arrange the nodes again'}
+            onClick={relayout}
+          >
+            Auto-layout
+          </button>
+        </Panel>
 
-      {readOnly && (
-        <Panel position="top-center" className="banner">
-          The spec has errors. Showing the last valid version, read-only, until they are fixed.
-        </Panel>
-      )}
+        {readOnly && (
+          <Panel position="top-center" className="banner">
+            The spec has errors. Showing the last valid version, read-only, until they are fixed.
+          </Panel>
+        )}
 
-      {graph.nodes.size === 0 ? (
-        <Panel position="center-left" className="empty">
-          No nodes yet. Add some under <code>nodes:</code> in the text panel.
-        </Panel>
-      ) : (
-        <Panel position="bottom-center" className="hint">
-          <span>
-            <i className="hint__dash" /> click a dashed wire to confirm it
-          </span>
-          <span>drag from port to port to connect</span>
-          <span>
-            select a node or wire, then <kbd>Del</kbd> to remove
-          </span>
-        </Panel>
-      )}
-    </ReactFlow>
+        {graph.nodes.size === 0 ? (
+          <Panel position="center-left" className="empty">
+            No nodes yet. Add some under <code>nodes:</code> in the text panel.
+          </Panel>
+        ) : (
+          <Panel position="bottom-center" className="hint">
+            <span>
+              <i className="hint__dash" /> click a dashed wire to confirm it
+            </span>
+            <span>drag from port to port to connect</span>
+            <span>
+              select a node or wire, then <kbd>Del</kbd> to remove
+            </span>
+          </Panel>
+        )}
+      </ReactFlow>
+    </HighlightContext.Provider>
   )
 }
 

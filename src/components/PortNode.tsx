@@ -5,10 +5,10 @@ import {
   useUpdateNodeInternals,
   type NodeProps,
 } from '@xyflow/react'
-import { useEffect, type CSSProperties } from 'react'
+import { useContext, useEffect, type CSSProperties } from 'react'
 import { FALLBACK_COLOR } from '../core/colors'
 import { candidatesFor, findPort, inputKey, type Graph, type Port } from '../core/model'
-import { useGraph } from '../graph-context'
+import { HighlightContext, useGraph } from '../graph-context'
 import { handlePort, inHandle, outHandle } from '../handles'
 
 /** The port a wire is being dragged from. */
@@ -49,6 +49,7 @@ function PortLabel({ port }: { port: Port }) {
 
 export function PortNode({ id, selected }: NodeProps) {
   const { graph, focusType } = useGraph()
+  const highlight = useContext(HighlightContext)
   const def = graph.nodes.get(id)
 
   // A string, so nodes re-render when a drag starts or ends, not on every pointer move.
@@ -81,8 +82,20 @@ export function PortNode({ id, selected }: NodeProps) {
   const openCount = inputs.filter((input) => !input.connected).length
   const dim = (type: string) => (focusType && focusType !== type ? ' is-dimmed' : '')
 
+  // While nodes are selected: nodes they have no wire to fade, and on the nodes
+  // they do have one to, the ports at the end of those wires stand out.
+  const faded = highlight !== null && !highlight.nodes.has(id)
+  const related = highlight !== null && !faded && !selected
+  const link = (ports: ReadonlySet<string> | undefined, port: Port) => {
+    if (!ports || faded) return ''
+    if (ports.has(inputKey(id, port.name))) return ' is-linked'
+    return related ? ' is-unlinked' : ''
+  }
+
   return (
-    <div className={`pnode${selected ? ' is-selected' : ''}`}>
+    <div
+      className={`pnode${selected ? ' is-selected' : ''}${faded ? ' is-faded' : ''}${related ? ' is-related' : ''}`}
+    >
       <header className="pnode__title">
         <span className="pnode__name">{id}</span>
         {openCount > 0 && (
@@ -103,7 +116,7 @@ export function PortNode({ id, selected }: NodeProps) {
               return (
                 <li
                   key={port.name}
-                  className={`port port--in port--${state}${dim(port.type)}${dragClass(origin, id, 'target', port)}`}
+                  className={`port port--in port--${state}${dim(port.type)}${link(highlight?.inputs, port)}${dragClass(origin, id, 'target', port)}`}
                   style={portStyle(graph, port.type)}
                 >
                   <Handle type="target" position={Position.Left} id={inHandle(port.name)} />
@@ -125,7 +138,7 @@ export function PortNode({ id, selected }: NodeProps) {
             {def.produces.map((port) => (
               <li
                 key={port.name}
-                className={`port port--out port--connected${dim(port.type)}${dragClass(origin, id, 'source', port)}`}
+                className={`port port--out port--connected${dim(port.type)}${link(highlight?.outputs, port)}${dragClass(origin, id, 'source', port)}`}
                 style={portStyle(graph, port.type)}
               >
                 <PortLabel port={port} />

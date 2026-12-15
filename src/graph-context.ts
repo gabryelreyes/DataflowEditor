@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type { Selection } from './core/edit'
-import type { Graph, PortRef, WireRef } from './core/model'
+import type { Graph, Highlight, PortRef, WireRef } from './core/model'
 
 export interface GraphContextValue {
   graph: Graph
@@ -16,6 +16,9 @@ export interface GraphContextValue {
 }
 
 export const GraphContext = createContext<GraphContextValue | null>(null)
+
+/** Set by the canvas while nodes are selected: what to show at full strength. Everything else is dimmed. */
+export const HighlightContext = createContext<Highlight | null>(null)
 
 export function useGraph(): GraphContextValue {
   const value = useContext(GraphContext)

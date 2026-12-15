@@ -57,6 +57,7 @@ Rules:
 | Remove a node | Select it, then `Del`; its wires and its saved position go with it |
 | Jump to a problem | Click it in the Problems list |
 | Highlight one type | Hover it in the Types legend |
+| See what a node is wired to | Select it: its wires, the nodes they lead to and the ports they end at stand out, the rest is dimmed |
 | Undo a canvas change | `Ctrl+Z` in the text editor |
 | Look up the spec syntax | "Syntax" tab next to Problems |
 | See a worked example | "Sample" in the toolbar opens the built-in robot diagram |

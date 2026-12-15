@@ -106,6 +106,36 @@ export function deriveWires(graph: Graph): Wire[] {
   return wires
 }
 
+/** What stands out while nodes are selected. */
+export interface Highlight {
+  /** The selected nodes and the nodes at the other end of their wires. */
+  nodes: ReadonlySet<string>
+  /** Ports those wires end at, on either node, keyed by `inputKey(node, port)`. */
+  inputs: ReadonlySet<string>
+  outputs: ReadonlySet<string>
+  /** Ids of the wires from or to a selected node, suggestions included. */
+  wires: ReadonlySet<string>
+}
+
+/** The wires of the selected nodes and what they lead to. Null when nothing is selected. */
+export function highlightFor(wires: readonly Wire[], selected: ReadonlySet<string>): Highlight | null {
+  if (selected.size === 0) return null
+  const highlight = {
+    nodes: new Set(selected),
+    inputs: new Set<string>(),
+    outputs: new Set<string>(),
+    wires: new Set<string>(),
+  }
+  for (const wire of wires) {
+    if (!selected.has(wire.from.node) && !selected.has(wire.to.node)) continue
+    highlight.wires.add(wire.id)
+    highlight.nodes.add(wire.from.node).add(wire.to.node)
+    highlight.outputs.add(inputKey(wire.from.node, wire.from.port))
+    highlight.inputs.add(inputKey(wire.to.node, wire.to.port))
+  }
+  return highlight
+}
+
 /**
  * Every type-compatible output/input pair, confirmed or not. The layout
  * uses these so that confirming or removing a wire never moves the nodes.
