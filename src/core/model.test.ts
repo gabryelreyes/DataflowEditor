@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deriveWires, highlightFor, inputKey } from './model'
+import { deriveWires, highlightFor, inputKey, refText, wiredInputs } from './model'
 import { parseSpec } from './parse'
 
 const SPEC = `nodes:
@@ -15,7 +15,21 @@ wires:
   fusion.img: cam.left
   logger.pose: fusion.pose
 `
-const wires = deriveWires(parseSpec(SPEC).graph!)
+const graph = parseSpec(SPEC).graph!
+const wires = deriveWires(graph)
+
+describe('wiredInputs', () => {
+  it('lists the inputs wired to the node and the inputs it feeds, not the open ones', () => {
+    expect(wiredInputs(graph, 'fusion').map(refText)).toEqual(['fusion.img', 'logger.pose'])
+    expect(wiredInputs(graph, 'cam').map(refText)).toEqual(['fusion.img'])
+    expect(wiredInputs(graph, 'logger').map(refText)).toEqual(['logger.pose'])
+  })
+
+  it('is empty for a node without wires', () => {
+    expect(wiredInputs(graph, 'gps')).toEqual([])
+    expect(wiredInputs(graph, 'nobody')).toEqual([])
+  })
+})
 
 describe('highlightFor', () => {
   it('is null while nothing is selected', () => {

@@ -548,6 +548,7 @@ button {
 /* ---------- nodes ---------- */
 
 .pnode {
+  position: relative;
   min-width: 172px;
   background: var(--node-bg);
   border: 1px solid var(--border-strong);
@@ -571,6 +572,13 @@ button {
   box-shadow:
     0 0 0 1px var(--accent),
     0 8px 26px rgba(0, 0, 0, 0.5);
+}
+
+/* Sits just above the selected node, like the label of a selected wire. */
+.pnode__action {
+  bottom: calc(100% + 9px);
+  left: 50%;
+  transform: translateX(-50%);
 }
 
 /* While nodes are selected: nodes without a wire to them step back… */

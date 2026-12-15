@@ -106,6 +106,18 @@ export function deriveWires(graph: Graph): Wire[] {
   return wires
 }
 
+/** The inputs whose wire starts or ends at `node`: what to disconnect to leave the node without any wire. */
+export function wiredInputs(graph: Graph, node: string): PortRef[] {
+  const inputs: PortRef[] = []
+  for (const [name, def] of graph.nodes) {
+    for (const input of def.requires) {
+      const source = graph.sources.get(inputKey(name, input.name))
+      if (source && (name === node || source.node === node)) inputs.push({ node: name, port: input.name })
+    }
+  }
+  return inputs
+}
+
 /** What stands out while nodes are selected. */
 export interface Highlight {
   /** The selected nodes and the nodes at the other end of their wires. */

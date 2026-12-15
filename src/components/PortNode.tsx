@@ -7,7 +7,7 @@ import {
 } from '@xyflow/react'
 import { useContext, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { FALLBACK_COLOR } from '../core/colors'
-import { candidatesFor, findPort, inputKey, type Graph, type Port } from '../core/model'
+import { candidatesFor, findPort, inputKey, wiredInputs, type Graph, type Port } from '../core/model'
 import { HighlightContext, useGraph } from '../graph-context'
 import { handlePort, inHandle, outHandle } from '../handles'
 
@@ -112,7 +112,7 @@ function PortLabel({ port, onRename }: { port: Port; onRename?: (name: string) =
 }
 
 export function PortNode({ id, selected }: NodeProps) {
-  const { graph, focusType, readOnly, renameNode, renamePort } = useGraph()
+  const { graph, focusType, readOnly, remove, renameNode, renamePort } = useGraph()
   const highlight = useContext(HighlightContext)
   const def = graph.nodes.get(id)
 
@@ -144,6 +144,8 @@ export function PortNode({ id, selected }: NodeProps) {
     return { port, connected, candidates }
   })
   const openCount = inputs.filter((input) => !input.connected).length
+  // Only looked up for the selected node, which is the one that offers to drop them.
+  const wired = selected && !readOnly ? wiredInputs(graph, id) : []
   const dim = (type: string) => (focusType && focusType !== type ? ' is-dimmed' : '')
 
   // While nodes are selected: nodes they have no wire to fade, and on the nodes
@@ -160,6 +162,16 @@ export function PortNode({ id, selected }: NodeProps) {
     <div
       className={`pnode${selected ? ' is-selected' : ''}${faded ? ' is-faded' : ''}${related ? ' is-related' : ''}`}
     >
+      {wired.length > 0 && (
+        <button
+          type="button"
+          className="pnode__action wire-label wire-label--action nodrag nopan"
+          title="Remove every wire from and to this node"
+          onClick={() => remove({ nodes: [], inputs: wired })}
+        >
+          ✕ Disconnect all
+        </button>
+      )}
       <header className="pnode__title">
         <EditableName
           className="pnode__name"

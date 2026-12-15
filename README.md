@@ -54,6 +54,7 @@ Rules:
 | Confirm a suggestion | Click the dashed wire |
 | Connect or re-route | Drag from one port to another of the same type; dropping on a connected input replaces its wire |
 | Remove a wire | Select it, then `Del` or the "Disconnect" button |
+| Remove every wire of a node | Select the node, then "Disconnect all" above it |
 | Remove a node | Select it, then `Del`; its wires and its saved position go with it |
 | Rename a node or a port | Double-click its name on the canvas, then `Enter`; `Esc` cancels. The name changes under `nodes:` and in every wire and position that uses it |
 | Jump to a problem | Click it in the Problems list |
