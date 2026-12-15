@@ -46,7 +46,7 @@ export function TextPane({
         <button
           type="button"
           className="btn btn--small pane-header__action"
-          title="Tidy indentation and spacing (Shift+Alt+F)"
+          title="Tidy indentation and spacing, sort the ports of each node by name (Shift+Alt+F)"
           onClick={onFormat}
         >
           Format

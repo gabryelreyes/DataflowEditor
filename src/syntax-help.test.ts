@@ -44,8 +44,8 @@ describe('built-in documents', () => {
   it('the sample has a node with two inputs of one type, both wired', () => {
     const graph = parseSpec(SAMPLE_YAML).graph!
     expect(graph.nodes.get('fusion')?.requires).toEqual([
-      { name: 'pose_odom', type: 'pose' },
       { name: 'pose_gps', type: 'pose' },
+      { name: 'pose_odom', type: 'pose' },
     ])
     expect(graph.sources.get('fusion\npose_odom')).toEqual({ node: 'odometry', port: 'pose' })
     expect(graph.sources.get('fusion\npose_gps')).toEqual({ node: 'gps_localizer', port: 'pose' })

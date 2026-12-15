@@ -17,7 +17,7 @@ nodes:
   gps_localizer: { produces: { pose: } }                       # no type: named after it
 
   fusion:
-    requires: { pose_odom: pose, pose_gps: pose, left_img: image }
+    requires: { left_img: image, pose_gps: pose, pose_odom: pose }
     produces: { pose: pose }
 
 wires:                       # input: output, both `node.port`
@@ -59,6 +59,7 @@ Rules:
 | Make room for the text | `▾` at the right of the Problems header minimizes the panel, also while there are problems; the counts stay visible |
 | Highlight one type | Hover it in the Types legend |
 | See what a node is wired to | Select it: its wires, the nodes they lead to and the ports they end at stand out, the rest is dimmed |
+| Tidy the text | "Format" (`Shift+Alt+F`): uniform spacing, and the ports of each node in alphabetical order |
 | Undo a canvas change | `Ctrl+Z` in the text editor |
 | Look up the spec syntax | "Syntax" tab next to Problems |
 | See a worked example | "Sample" in the toolbar opens the built-in robot diagram |

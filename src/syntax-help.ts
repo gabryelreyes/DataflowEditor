@@ -29,7 +29,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   camera:
     produces: { left: image, right: image }
   fusion:
-    requires: { pose_odom: pose, pose_gps: pose }
+    requires: { pose_gps: pose, pose_odom: pose }
     produces: { pose: }`,
     notes: [
       'A node can have several ports of one type. The type decides what a port can be wired to; the name only tells the ports apart.',
@@ -42,7 +42,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     example: `nodes:
   camera: { produces: { image: image } }
   settings: { produces: { config: config } }
-  detector: { requires: { image: image, config: config } }
+  detector: { requires: { config: config, image: image } }
 wires:
   detector.image: camera.image # input: output`,
     notes: [
@@ -103,7 +103,7 @@ wires:
       ['Shift+Tab', 'Outdent'],
       ['Esc, then Tab', 'Move the focus out of the editor'],
       ['Ctrl+Space', 'Show suggestions'],
-      ['Shift+Alt+F', 'Format the spec'],
+      ['Shift+Alt+F', 'Format the spec: tidy the spacing, sort the ports of each node'],
       ['Ctrl+S', 'Save to a file'],
       ['Ctrl+Z', 'Undo, including changes made on the canvas'],
       ['Ctrl+F', 'Find and replace'],

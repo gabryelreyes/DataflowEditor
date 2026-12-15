@@ -24,7 +24,7 @@ nodes:
   map_server: { produces: { map: map } }
 
   odometry:
-    requires: { ticks: wheel_ticks, imu: imu_data }
+    requires: { imu: imu_data, ticks: wheel_ticks }
     produces: { pose: pose }
 
   gps_localizer:
@@ -33,11 +33,11 @@ nodes:
 
   # Two inputs of the same type: the names tell them apart.
   fusion:
-    requires: { pose_odom: pose, pose_gps: pose }
+    requires: { pose_gps: pose, pose_odom: pose }
     produces: { pose: pose }
 
   planner:
-    requires: { pose: pose, map: map } # pose: three candidates
+    requires: { map: map, pose: pose } # pose: three candidates
     produces: { path: path }
 
   controller:

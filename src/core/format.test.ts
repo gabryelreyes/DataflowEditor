@@ -3,7 +3,8 @@ import { SAMPLE_YAML, STARTER_YAML } from '../sample'
 import { HELP_TOPICS } from '../syntax-help'
 import { deleteSelection, setSource, writeLayout } from './edit'
 import { formatSpec } from './format'
-import { parseSpec } from './parse'
+import type { Graph, Port } from './model'
+import { parseSpec, type Diagnostic } from './parse'
 
 const MESSY = `# top comment
 
@@ -39,8 +40,8 @@ nodes:
 
   odometry:
     requires:
-      wheel_ticks: wheel_encoder
       imu_data: # open
+      wheel_ticks: wheel_encoder
     produces: { pose: pose }
   lister:
     requires:
@@ -48,8 +49,10 @@ nodes:
       - b
 `
 
+const sorted = (ports: Port[]) => [...ports].sort((a, b) => a.name.localeCompare(b.name))
+
 describe('formatSpec', () => {
-  it('normalises indentation and spacing, keeping comments, order and blank lines', () => {
+  it('normalises indentation and spacing and sorts the ports, keeping comments and blank lines', () => {
     expect(formatSpec(MESSY)).toBe(CLEAN)
   })
 
@@ -60,9 +63,14 @@ describe('formatSpec', () => {
   it('does not change what the spec means', () => {
     const before = parseSpec(MESSY)
     const after = parseSpec(formatSpec(MESSY)!)
-    expect([...after.graph!.nodes]).toEqual([...before.graph!.nodes])
+    // Same nodes in the same order, each with the same ports in whatever order.
+    const nodes = (graph: Graph) =>
+      [...graph.nodes].map(([name, def]) => [name, sorted(def.requires), sorted(def.produces)])
+    expect(nodes(after.graph!)).toEqual(nodes(before.graph!))
     expect([...after.graph!.sources]).toEqual([...before.graph!.sources])
-    expect(after.diagnostics.map((d) => d.message)).toEqual(before.diagnostics.map((d) => d.message))
+    // Problems are listed in text order, which follows the ports.
+    const messages = (diagnostics: Diagnostic[]) => diagnostics.map((d) => d.message).sort()
+    expect(messages(after.diagnostics)).toEqual(messages(before.diagnostics))
   })
 
   it('refuses text with syntax errors', () => {
@@ -77,6 +85,76 @@ describe('formatSpec', () => {
   it('handles nested and empty one-line collections', () => {
     const text = 'nodes:\n  a: {requires: {t: b}, produces: []}\n  b: {produces: [ t ]}\n'
     expect(formatSpec(text)).toBe('nodes:\n  a: { requires: { t: b }, produces: [] }\n  b: { produces: [t] }\n')
+  })
+
+  it('sorts the inputs and the outputs of each node by name', () => {
+    const text = `nodes:
+  mixer:
+    requires: { in10: t, b: u, in2: t, A: u }
+    produces:
+      zoom: t
+      left: u
+`
+    expect(formatSpec(text)).toBe(`nodes:
+  mixer:
+    requires: { A: u, b: u, in2: t, in10: t }
+    produces:
+      left: u
+      zoom: t
+`)
+  })
+
+  it('moves a comment with its port and leaves blank lines where they were', () => {
+    const text = `nodes:
+  mixer:
+    requires:
+      # the main one
+      main: t # hot
+
+      aux: t # cold
+      # spare, not wired
+      spare: t
+    produces: { out: t, err: e } # both
+`
+    expect(formatSpec(text)).toBe(`nodes:
+  mixer:
+    requires:
+      aux: t # cold
+
+      # the main one
+      main: t # hot
+      # spare, not wired
+      spare: t
+    produces: { err: e, out: t } # both
+`)
+  })
+
+  it('sorts nothing but ports', () => {
+    const text = `types:
+  z: { color: "#ffffff" }
+  a: { color: "#000000" }
+
+nodes:
+  sink: { requires: { z: z, a: a } }
+  source: { produces: { z: z, a: a } }
+
+wires:
+  sink.z: source.z
+  sink.a: source.a
+
+layout:
+  source: { x: 0, y: 0 }
+  sink: { x: 300, y: 0 }
+`
+    const formatted = formatSpec(text)!
+    expect(formatted).toBe(
+      text
+        .replace('requires: { z: z, a: a }', 'requires: { a: a, z: z }')
+        .replace('produces: { z: z, a: a }', 'produces: { a: a, z: z }'),
+    )
+    const graph = parseSpec(formatted).graph!
+    expect([...graph.sources]).toEqual([...parseSpec(text).graph!.sources])
+    expect(graph.nodes.get('sink')!.requires.map((port) => port.name)).toEqual(['a', 'z'])
   })
 
   it('the built-in documents and the help examples are already formatted', () => {
