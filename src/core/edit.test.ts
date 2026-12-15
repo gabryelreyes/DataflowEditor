@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clearLayout, clearSource, deleteSelection, setSource, writeLayout } from './edit'
+import { clearLayout, clearSource, deleteSelection, renameNode, renamePort, setSource, writeLayout } from './edit'
 import { inputKey, parseRef, refText, type PortRef } from './model'
 import { parseSpec } from './parse'
 
@@ -265,5 +265,116 @@ describe('layout', () => {
     const result = writeLayout(UNPLACED, positions)!
     expect(sourceOf(result, 'combiner.main')).toBe('sensor.a')
     expect([...parseSpec(result).graph!.nodes.keys()]).toEqual([...parseSpec(UNPLACED).graph!.nodes.keys()])
+  })
+})
+
+describe('renameNode', () => {
+  it('renames the node, the wires from it and its position, and nothing else', () => {
+    const result = renameNode(SPEC, 'sensor', 'lidar')!
+    expect(changedLines(SPEC, result)).toEqual([
+      ['  sensor:   { produces: { a: a } }   # aligned by hand', '  lidar:   { produces: { a: a } }   # aligned by hand'],
+      ['  combiner.main: sensor.a   # confirmed', '  combiner.main: lidar.a   # confirmed'],
+      ['  sensor: { x: 0, y: 0 }', '  lidar: { x: 0, y: 0 }'],
+    ])
+    const graph = parseSpec(result).graph!
+    expect([...graph.nodes.keys()]).toEqual(['lidar', 'backup', 'config', 'combiner'])
+    expect(sourceOf(result, 'combiner.main')).toBe('lidar.a')
+    expect(graph.positions.get('lidar')).toEqual({ x: 0, y: 0 })
+  })
+
+  it('renames the wires to the node', () => {
+    const result = renameNode(SPEC, 'combiner', 'mixer')!
+    expect(changedLines(SPEC, result)).toEqual([
+      ['  combiner:', '  mixer:'],
+      ['  combiner.main: sensor.a   # confirmed', '  mixer.main: sensor.a   # confirmed'],
+    ])
+  })
+
+  it('quotes a name that needs it, also inside references', () => {
+    const result = renameNode(SPEC, 'sensor', 'front camera')!
+    expect(result).toContain('  "front camera":   { produces: { a: a } }')
+    expect(result).toContain('  combiner.main: "front camera.a"   # confirmed')
+    expect(sourceOf(result, 'combiner.main')).toBe('front camera.a')
+    expect(renameNode(result, 'front camera', 'sensor')).toBe(SPEC)
+  })
+
+  it('renames a wire that is in error too, so nothing is left pointing at the old name', () => {
+    const broken = `${UNPLACED}  combiner.cfg: sensor.a\n` // wrong type
+    expect(renameNode(broken, 'sensor', 'lidar')).toContain('  combiner.cfg: lidar.a\n')
+  })
+
+  it('leaves a node whose name merely starts the same alone', () => {
+    const text = 'nodes:\n  a: { produces: { t: t } }\n  ab: { produces: { t: t } }\n  c: { requires: { x: t, y: t } }\nwires:\n  c.x: a.t\n  c.y: ab.t\n'
+    expect(renameNode(text, 'a', 'z')).toBe(text.replace('  a: {', '  z: {').replace('c.x: a.t', 'c.x: z.t'))
+  })
+
+  it('does not mind wires written in another order than the nodes', () => {
+    const text =
+      'nodes:\n  a: { produces: { t: t } }\n  b: { requires: { t: t }, produces: { u: u } }\n  c: { requires: { u: u } }\nwires:\n  c.u: b.u\n  b.t: a.t\n'
+    expect(renameNode(text, 'a', 'z')).toBe(text.replace('  a: {', '  z: {').replace('b.t: a.t', 'b.t: z.t'))
+  })
+
+  it('refuses a name that is empty, has a dot or is taken, and a node that does not exist', () => {
+    expect(renameNode(SPEC, 'sensor', '')).toBeNull()
+    expect(renameNode(SPEC, 'sensor', 'a.b')).toBeNull()
+    expect(renameNode(SPEC, 'sensor', 'backup')).toBeNull()
+    expect(renameNode(SPEC, 'nobody', 'x')).toBeNull()
+    expect(renameNode(SPEC, 'sensor', 'sensor')).toBe(SPEC)
+  })
+})
+
+describe('renamePort', () => {
+  it('renames an input and the wire to it', () => {
+    const result = renamePort(SPEC, ref('combiner.main'), 'requires', 'primary')!
+    expect(changedLines(SPEC, result)).toEqual([
+      ['    requires: { main: a, cfg: b }', '    requires: { primary: a, cfg: b }'],
+      ['  combiner.main: sensor.a   # confirmed', '  combiner.primary: sensor.a   # confirmed'],
+    ])
+    expect(sourceOf(result, 'combiner.primary')).toBe('sensor.a')
+  })
+
+  it('renames an output and the wires from it, keeping its type', () => {
+    const result = renamePort(SPEC, ref('sensor.a'), 'produces', 'out')!
+    expect(changedLines(SPEC, result)).toEqual([
+      ['  sensor:   { produces: { a: a } }   # aligned by hand', '  sensor:   { produces: { out: a } }   # aligned by hand'],
+      ['  combiner.main: sensor.a   # confirmed', '  combiner.main: sensor.out   # confirmed'],
+    ])
+    expect(parseSpec(result).graph!.nodes.get('sensor')!.produces).toEqual([{ name: 'out', type: 'a' }])
+  })
+
+  it('writes out the type of a port that was named after it', () => {
+    const text = 'nodes:\n  p: { produces: { t: } }\n  c:\n    requires:\n      t:\nwires:\n  c.t: p.t\n'
+    const output = renamePort(text, ref('p.t'), 'produces', 'out')!
+    expect(output).toBe('nodes:\n  p: { produces: { out: t } }\n  c:\n    requires:\n      t:\nwires:\n  c.t: p.out\n')
+    const input = renamePort(output, ref('c.t'), 'requires', 'in')!
+    expect(input).toBe('nodes:\n  p: { produces: { out: t } }\n  c:\n    requires:\n      in: t\nwires:\n  c.in: p.out\n')
+  })
+
+  it('tells an input from an output of the same name', () => {
+    const text =
+      'nodes:\n  a: { produces: { x: t } }\n  m: { requires: { x: t }, produces: { x: t } }\n  z: { requires: { x: t } }\nwires:\n  m.x: a.x\n  z.x: m.x\n'
+    expect(renamePort(text, ref('m.x'), 'requires', 'in')).toBe(
+      text.replace('m: { requires: { x: t }', 'm: { requires: { in: t }').replace('m.x: a.x', 'm.in: a.x'),
+    )
+    expect(renamePort(text, ref('m.x'), 'produces', 'out')).toBe(
+      text.replace('produces: { x: t } }\n  z', 'produces: { out: t } }\n  z').replace('z.x: m.x', 'z.x: m.out'),
+    )
+  })
+
+  it('takes a name with a dot, and quotes what needs it', () => {
+    const result = renamePort(SPEC, ref('combiner.main'), 'requires', 'in.main one')!
+    expect(result).toContain('requires: { "in.main one": a, cfg: b }')
+    expect(result).toContain('  "combiner.in.main one": sensor.a   # confirmed')
+    expect(sourceOf(result, 'combiner.in.main one')).toBe('sensor.a')
+  })
+
+  it('refuses a name that is empty or taken on that side, and a port that does not exist', () => {
+    expect(renamePort(SPEC, ref('combiner.main'), 'requires', '')).toBeNull()
+    expect(renamePort(SPEC, ref('combiner.main'), 'requires', 'cfg')).toBeNull()
+    expect(renamePort(SPEC, ref('combiner.nope'), 'requires', 'x')).toBeNull()
+    expect(renamePort(SPEC, ref('combiner.main'), 'produces', 'x')).toBeNull()
+    expect(renamePort(SPEC, ref('combiner.main'), 'requires', 'main')).toBe(SPEC)
+    // An input may share its name with an output of the node.
+    expect(renamePort(SPEC, ref('combiner.main'), 'requires', 'c')).not.toBeNull()
   })
 })

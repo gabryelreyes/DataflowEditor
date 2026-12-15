@@ -4,9 +4,19 @@ import { Canvas } from './components/Canvas'
 import type { CodeEditorHandle } from './components/CodeEditor'
 import { SplitPane } from './components/SplitPane'
 import { TextPane } from './components/TextPane'
-import { clearLayout, clearSource, deleteSelection, setSource, writeLayout, type Selection } from './core/edit'
+import {
+  clearLayout,
+  clearSource,
+  deleteSelection,
+  renameNode as renameNodeIn,
+  renamePort as renamePortIn,
+  setSource,
+  writeLayout,
+  type PortSide,
+  type Selection,
+} from './core/edit'
 import { formatSpec } from './core/format'
-import type { PortRef, WireRef, XY } from './core/model'
+import { findPort, type PortRef, type WireRef, type XY } from './core/model'
 import type { Diagnostic } from './core/parse'
 import { exportImage, type ImageFormat } from './export/export'
 import { GraphContext, type GraphContextValue } from './graph-context'
@@ -42,6 +52,22 @@ export function App() {
     (selection: Selection) => edit((text) => deleteSelection(text, selection)),
     [edit],
   )
+  const renameNode = useCallback(
+    (from: string, to: string) => {
+      if (to.includes('.')) showNotice('A node name cannot contain a dot.')
+      else if (state.graph.nodes.has(to)) showNotice(`There is already a node named "${to}".`)
+      else edit((text) => renameNodeIn(text, from, to))
+    },
+    [edit, showNotice, state.graph],
+  )
+  const renamePort = useCallback(
+    (port: PortRef, side: PortSide, to: string) => {
+      if (findPort(state.graph, { node: port.node, port: to }, side)) {
+        showNotice(`"${port.node}" already has an ${side === 'requires' ? 'input' : 'output'} named "${to}".`)
+      } else edit((text) => renamePortIn(text, port, side, to))
+    },
+    [edit, showNotice, state.graph],
+  )
   const savePositions = useCallback(
     (positions: Map<string, XY>) => edit((text) => writeLayout(text, positions)),
     [edit],
@@ -53,8 +79,18 @@ export function App() {
   )
 
   const graph = useMemo<GraphContextValue>(
-    () => ({ graph: state.graph, focusType, setFocusType, connect, disconnect, remove }),
-    [state.graph, focusType, connect, disconnect, remove],
+    () => ({
+      graph: state.graph,
+      focusType,
+      setFocusType,
+      connect,
+      disconnect,
+      remove,
+      readOnly: !state.valid,
+      renameNode,
+      renamePort,
+    }),
+    [state.graph, state.valid, focusType, connect, disconnect, remove, renameNode, renamePort],
   )
 
   const openDiagnostic = useCallback(

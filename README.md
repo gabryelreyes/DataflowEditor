@@ -55,6 +55,7 @@ Rules:
 | Connect or re-route | Drag from one port to another of the same type; dropping on a connected input replaces its wire |
 | Remove a wire | Select it, then `Del` or the "Disconnect" button |
 | Remove a node | Select it, then `Del`; its wires and its saved position go with it |
+| Rename a node or a port | Double-click its name on the canvas, then `Enter`; `Esc` cancels. The name changes under `nodes:` and in every wire and position that uses it |
 | Jump to a problem | Click it in the Problems list |
 | Make room for the text | `▾` at the right of the Problems header minimizes the panel, also while there are problems; the counts stay visible |
 | Highlight one type | Hover it in the Types legend |
@@ -67,8 +68,9 @@ Rules:
 
 Canvas changes are written into the text in place: comments and formatting are
 kept. Wiring only adds, changes or removes a line under `wires:` and never
-touches a node definition. Deleting a node removes it from `nodes:`, `wires:`
-and `layout:` in one step.
+touches a node definition. Deleting or renaming a node changes it in `nodes:`,
+`wires:` and `layout:` in one step; renaming a port changes it in its node and
+in its wires.
 
 **Layout.** Without a `layout` section the nodes are arranged automatically,
 again whenever nodes or ports change. Dragging a node saves the position of

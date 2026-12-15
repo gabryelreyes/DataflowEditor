@@ -57,7 +57,7 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
   const [synced, setSynced] = useState<Graph | null>(null)
   if (synced !== graph) {
     setSynced(graph)
-    setNodes((current) => reconcile(current, graph))
+    setNodes((current) => reconcile(current, graph, synced))
   }
 
   const wires = useMemo(() => deriveWires(graph), [graph])
@@ -337,6 +337,7 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
               <i className="hint__dash" /> click a dashed wire to confirm it
             </span>
             <span>drag from port to port to connect</span>
+            <span>double-click a name to rename</span>
             <span>
               select a node or wire, then <kbd>Del</kbd> to remove
             </span>
@@ -347,11 +348,18 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
   )
 }
 
-/** Canvas nodes for a graph: existing ones keep their state, saved positions win, new ones wait for the layout. */
-function reconcile(current: Node[], graph: Graph): Node[] {
+/**
+ * Canvas nodes for a graph: existing ones keep their state, saved positions
+ * win, new ones wait for the layout. A node that was only renamed since
+ * `previous` stays where it is, selected if it was.
+ */
+function reconcile(current: Node[], graph: Graph, previous: Graph | null): Node[] {
   const existing = new Map(current.map((node) => [node.id, node]))
+  const renamed = renamedNode(previous, graph)
   return [...graph.nodes.keys()].map((id): Node => {
-    const node = existing.get(id)
+    const old = renamed?.to === id ? existing.get(renamed.from) : undefined
+    // Its size is measured again: the title has changed.
+    const node = old ? { ...old, id, measured: undefined } : existing.get(id)
     const saved = graph.positions.get(id)
     if (!node) {
       return {
@@ -367,6 +375,18 @@ function reconcile(current: Node[], graph: Graph): Node[] {
       (node.position.x === saved.x && node.position.y === saved.y && node.className !== UNPLACED)
     return inPlace ? node : { ...node, position: saved, className: undefined }
   })
+}
+
+/** The one node that has another name than in `previous` and is otherwise the same, if that is all that changed among the nodes. */
+function renamedNode(previous: Graph | null, graph: Graph): { from: string; to: string } | null {
+  if (!previous || previous.nodes.size !== graph.nodes.size) return null
+  const gone = [...previous.nodes.keys()].filter((id) => !graph.nodes.has(id))
+  const added = [...graph.nodes.keys()].filter((id) => !previous.nodes.has(id))
+  const [from] = gone
+  const [to] = added
+  if (gone.length !== 1 || added.length !== 1 || from === undefined || to === undefined) return null
+  const same = JSON.stringify(previous.nodes.get(from)) === JSON.stringify(graph.nodes.get(to))
+  return same ? { from, to } : null
 }
 
 /** Node sizes and port positions as rendered, so the layout matches what is on screen. */

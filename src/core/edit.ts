@@ -1,7 +1,17 @@
 import { isMap, isScalar, parseDocument, type Document, type YAMLMap } from 'yaml'
-import { emptyGraph, inputKey, parseRef, refText, type Graph, type PortRef, type WireRef, type XY } from './model'
+import {
+  emptyGraph,
+  findPort,
+  inputKey,
+  parseRef,
+  refText,
+  type Graph,
+  type PortRef,
+  type WireRef,
+  type XY,
+} from './model'
 import { parseSpec } from './parse'
-import { entriesOf, findEntry, formatName, isNullish, nameOf, rangeOf, type Entry } from './yaml-util'
+import { entriesOf, findEntry, formatName, isNullish, nameOf, rangeOf, type Entry, type Range } from './yaml-util'
 
 // Edits the canvas makes to the spec text.
 //
@@ -107,6 +117,79 @@ export function deleteSelection(text: string, selection: Selection): string | nu
   return accept(targeted()) ?? accept(rebuilt())
 }
 
+/**
+ * Renames a node: under `nodes`, in every wire from or to it, and under
+ * `layout`. Null when the new name is empty, has a dot or is taken.
+ *
+ * A rename only swaps names for names, so unlike the other edits it has no
+ * rewrite through the YAML library to fall back on.
+ */
+export function renameNode(text: string, from: string, to: string): string | null {
+  const before = parseSpec(text).graph
+  if (!before?.nodes.has(from)) return null
+  if (to === from) return text
+  if (to === '' || to.includes('.') || before.nodes.has(to)) return null
+
+  const swap = (node: string) => (node === from ? to : node)
+  const expected = renamed(before, (ref) => ({ node: swap(ref.node), port: ref.port }))
+
+  const doc = parseDocument(text)
+  const root = doc.contents
+  const edits: Replacement[] = []
+  const node = findEntry(findEntry(root, 'nodes')?.value, from)
+  if (!node || !rename(edits, node.keyNode, to)) return null
+  for (const wire of wireEntries(root)) {
+    for (const end of [wire.keyNode, wire.value]) {
+      const ref = parseRef(nameOf(end) ?? '')
+      if (ref?.node === from) rename(edits, end, refText({ node: to, port: ref.port }))
+    }
+  }
+  const place = findEntry(findEntry(root, 'layout')?.value, from)
+  if (place) rename(edits, place.keyNode, to)
+
+  return checked(replaceAll(text, edits), expected)
+}
+
+export type PortSide = 'requires' | 'produces'
+
+/**
+ * Renames a port of a node: where the node lists it, and in every wire to it
+ * (an input) or from it (an output). The type stays, so a port that was named
+ * after its type gets the type written out. Null when the new name is empty or
+ * the node already has such an input, or such an output.
+ */
+export function renamePort(text: string, port: PortRef, side: PortSide, to: string): string | null {
+  const before = parseSpec(text).graph
+  const existing = before && findPort(before, port, side)
+  if (!before || !existing) return null
+  if (to === port.port) return text
+  if (to === '' || findPort(before, { node: port.node, port: to }, side)) return null
+
+  const expected = renamed(before, (ref, refSide) =>
+    refSide === side && ref.node === port.node && ref.port === port.port ? { node: ref.node, port: to } : ref,
+  )
+  const entryOf = (source: string) => {
+    const node = findEntry(findEntry(parseDocument(source).contents, 'nodes')?.value, port.node)
+    return findEntry(findEntry(node?.value, side)?.value, port.port)
+  }
+
+  // `pose:` is a port named after its type: write the type first, so it survives the new name.
+  let typed: string | null = text
+  const untyped = entryOf(text)
+  if (untyped && isNullish(untyped.value)) typed = replaceValue(text, untyped, formatName(existing.type))
+  if (typed === null) return null
+
+  const edits: Replacement[] = []
+  const entry = entryOf(typed)
+  if (!entry || !rename(edits, entry.keyNode, to)) return null
+  const written = refText(port)
+  for (const wire of wireEntries(parseDocument(typed).contents)) {
+    const end = side === 'requires' ? wire.keyNode : wire.value
+    if (nameOf(end) === written) rename(edits, end, refText({ node: port.node, port: to }))
+  }
+  return checked(replaceAll(typed, edits), expected)
+}
+
 /** Replaces the `layout` section with the given positions (rounded to whole pixels). */
 export function writeLayout(text: string, positions: ReadonlyMap<string, XY>): string | null {
   const before = parseSpec(text).graph
@@ -139,6 +222,66 @@ export function clearLayout(text: string): string | null {
       : null
   }
   return accept(targetedLayout(text, null)) ?? accept(rebuiltLayout(text, null))
+}
+
+// --- names --------------------------------------------------------------------
+
+type Replacement = [range: Range, text: string]
+
+/** Notes that the name written at `node` is to become `name`. False when it is not written as plain text. */
+function rename(edits: Replacement[], node: unknown, name: string): boolean {
+  const range = isScalar(node) ? rangeOf(node) : undefined
+  if (range) edits.push([range, formatName(name)])
+  return range !== undefined
+}
+
+function replaceAll(text: string, edits: Replacement[]): string {
+  let result = text
+  // Last first, so the offsets of the ones still to go stay valid.
+  for (const [range, insert] of [...edits].sort((a, b) => b[0][0] - a[0][0])) {
+    result = splice(result, range[0], range[1], insert)
+  }
+  return result
+}
+
+const wireEntries = (root: unknown): Entry[] => {
+  const wires = findEntry(root, 'wires')?.value
+  return isMap(wires) ? entriesOf(wires) : []
+}
+
+/** The graph with every port passed through `to`, which says what it is called afterwards. */
+function renamed(graph: Graph, to: (ref: PortRef, side: PortSide) => PortRef): Graph {
+  const result = emptyGraph()
+  result.types = graph.types
+  for (const [node, def] of graph.nodes) {
+    const ports = (side: PortSide) =>
+      def[side].map((port) => ({ name: to({ node, port: port.name }, side).port, type: port.type }))
+    const name = to({ node, port: '' }, 'requires').node // only the node part matters here
+    result.nodes.set(name, { requires: ports('requires'), produces: ports('produces') })
+    const position = graph.positions.get(node)
+    if (position) result.positions.set(name, position)
+    for (const input of def.requires) {
+      const source = graph.sources.get(inputKey(node, input.name))
+      const target = to({ node, port: input.name }, 'requires')
+      if (source) result.sources.set(inputKey(target.node, target.port), to(source, 'produces'))
+    }
+  }
+  return result
+}
+
+/** The candidate when it reads as exactly the graph that was wanted, otherwise null. */
+function checked(candidate: string, expected: Graph): string | null {
+  const shape = (graph: Graph) =>
+    JSON.stringify([
+      [...graph.types],
+      [...graph.nodes],
+      // Wires are listed in the order they are written, which a rename does not promise to keep.
+      [...graph.sources].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    ])
+  const after = parseSpec(candidate).graph
+  return after && shape(after) === shape(expected) && samePositions(after.positions, expected.positions)
+    ? candidate
+    : null
 }
 
 // --- sections -----------------------------------------------------------------

@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { Selection } from './core/edit'
+import type { PortSide, Selection } from './core/edit'
 import type { Graph, Highlight, PortRef, WireRef } from './core/model'
 
 export interface GraphContextValue {
@@ -13,6 +13,12 @@ export interface GraphContextValue {
   disconnect: (input: PortRef) => void
   /** Deletes nodes and wires from the spec, as one change. */
   remove: (selection: Selection) => void
+  /** The text has errors: the canvas shows the last valid version and takes no edits. */
+  readOnly: boolean
+  /** Renames a node in the spec, with its wires and its position. */
+  renameNode: (from: string, to: string) => void
+  /** Renames an input (`requires`) or output (`produces`) of a node in the spec, with its wires. */
+  renamePort: (port: PortRef, side: PortSide, to: string) => void
 }
 
 export const GraphContext = createContext<GraphContextValue | null>(null)

@@ -5,7 +5,7 @@ import {
   useUpdateNodeInternals,
   type NodeProps,
 } from '@xyflow/react'
-import { useContext, useEffect, type CSSProperties } from 'react'
+import { useContext, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { FALLBACK_COLOR } from '../core/colors'
 import { candidatesFor, findPort, inputKey, type Graph, type Port } from '../core/model'
 import { HighlightContext, useGraph } from '../graph-context'
@@ -36,9 +36,73 @@ function dragClass(
 const portStyle = (graph: Graph, type: string) =>
   ({ '--port-color': graph.types.get(type)?.color ?? FALLBACK_COLOR }) as CSSProperties
 
+/**
+ * A name that becomes a text field on double-click. Enter, or leaving the
+ * field, renames; Esc leaves the name as it was.
+ */
+function EditableName({
+  className,
+  value,
+  onRename,
+}: {
+  className: string
+  value: string
+  /** Called with a name that is not empty and differs from `value`. Left out when the name cannot be changed. */
+  onRename?: (name: string) => void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  // Removing the field can make it report that it lost the focus; the name is settled only once.
+  const settled = useRef(false)
+
+  if (draft === null || !onRename) {
+    return (
+      <span
+        className={className}
+        title={onRename ? 'Double-click to rename' : undefined}
+        onDoubleClick={
+          onRename &&
+          (() => {
+            settled.current = false
+            setDraft(value)
+          })
+        }
+      >
+        {value}
+      </span>
+    )
+  }
+
+  const settle = (keep: boolean) => {
+    if (settled.current) return
+    settled.current = true
+    const name = draft.trim()
+    setDraft(null)
+    if (keep && name !== '' && name !== value) onRename(name)
+  }
+  return (
+    <input
+      className={`${className} rename nodrag nopan`}
+      aria-label={`New name for ${value}`}
+      autoFocus
+      spellCheck={false}
+      size={Math.max(draft.length, 1)}
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onFocus={(event) => event.target.select()}
+      onBlur={() => settle(true)}
+      onKeyDown={(event) => {
+        // Keys typed into the name are not for the canvas.
+        event.stopPropagation()
+        if (event.key === 'Enter') settle(true)
+        else if (event.key === 'Escape') settle(false)
+      }}
+    />
+  )
+}
+
 /** The name of a port, and its type next to it when the two differ. */
-function PortLabel({ port }: { port: Port }) {
-  const name = <span className="port__label">{port.name}</span>
+function PortLabel({ port, onRename }: { port: Port; onRename?: (name: string) => void }) {
+  const name = <EditableName className="port__label" value={port.name} onRename={onRename} />
   return port.name === port.type ? name : (
     <>
       {name}
@@ -48,7 +112,7 @@ function PortLabel({ port }: { port: Port }) {
 }
 
 export function PortNode({ id, selected }: NodeProps) {
-  const { graph, focusType } = useGraph()
+  const { graph, focusType, readOnly, renameNode, renamePort } = useGraph()
   const highlight = useContext(HighlightContext)
   const def = graph.nodes.get(id)
 
@@ -97,7 +161,11 @@ export function PortNode({ id, selected }: NodeProps) {
       className={`pnode${selected ? ' is-selected' : ''}${faded ? ' is-faded' : ''}${related ? ' is-related' : ''}`}
     >
       <header className="pnode__title">
-        <span className="pnode__name">{id}</span>
+        <EditableName
+          className="pnode__name"
+          value={id}
+          onRename={readOnly ? undefined : (name) => renameNode(id, name)}
+        />
         {openCount > 0 && (
           <span
             className="pnode__badge"
@@ -120,7 +188,12 @@ export function PortNode({ id, selected }: NodeProps) {
                   style={portStyle(graph, port.type)}
                 >
                   <Handle type="target" position={Position.Left} id={inHandle(port.name)} />
-                  <PortLabel port={port} />
+                  <PortLabel
+                    port={port}
+                    onRename={
+                      readOnly ? undefined : (name) => renamePort({ node: id, port: port.name }, 'requires', name)
+                    }
+                  />
                   {state === 'open' && (
                     <span className="port__tag port__tag--open">
                       {candidates === 1 ? 'confirm' : `${candidates} options`}
@@ -141,7 +214,12 @@ export function PortNode({ id, selected }: NodeProps) {
                 className={`port port--out port--connected${dim(port.type)}${link(highlight?.outputs, port)}${dragClass(origin, id, 'source', port)}`}
                 style={portStyle(graph, port.type)}
               >
-                <PortLabel port={port} />
+                <PortLabel
+                  port={port}
+                  onRename={
+                    readOnly ? undefined : (name) => renamePort({ node: id, port: port.name }, 'produces', name)
+                  }
+                />
                 <Handle type="source" position={Position.Right} id={outHandle(port.name)} />
               </li>
             ))}

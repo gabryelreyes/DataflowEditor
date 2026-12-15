@@ -600,6 +600,22 @@ button {
   letter-spacing: 0.01em;
 }
 
+/* A node or port name while it is being changed. */
+.rename {
+  box-sizing: content-box;
+  min-width: 3ch;
+  height: 18px;
+  margin: -1px -4px;
+  padding: 0 3px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  outline: 0;
+  background: #11131a;
+  color: var(--text);
+  font: inherit;
+  letter-spacing: inherit;
+}
+
 .pnode__badge {
   min-width: 16px;
   height: 16px;
