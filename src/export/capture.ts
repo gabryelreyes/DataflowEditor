@@ -2,12 +2,13 @@ import type { ReactFlowInstance } from '@xyflow/react'
 import { FALLBACK_COLOR } from '../core/colors'
 import { deriveWires, findPort, type Graph } from '../core/model'
 import { handlePort, inHandle, outHandle, UNPLACED } from '../handles'
-import type { Box, Scene, SceneNode, ScenePort, SceneText, XY } from './svg'
+import type { Box, Scene, SceneFrame, SceneNode, ScenePort, SceneText, XY } from './svg'
 
 /**
  * Reads the diagram off the canvas: every node with the size, text positions
- * and port positions it has on screen, so the picture matches what the user
- * sees. Relies on the markup of PortNode; keep the class names in step.
+ * and port positions it has on screen, and the frame of every group, so the
+ * picture matches what the user sees. Relies on the markup of PortNode and
+ * GroupFrame; keep the class names in step.
  */
 export function captureScene(
   canvas: HTMLElement,
@@ -22,6 +23,7 @@ export function captureScene(
   }
 
   const nodes: SceneNode[] = []
+  const frames: SceneFrame[] = []
   /** Where wires attach, by node and handle id. */
   const anchors = new Map<string, XY>()
 
@@ -43,6 +45,18 @@ export function captureScene(
     }
     const textOf = (target: Element | null): SceneText | undefined =>
       target ? { ...boxOf(target), text: target.textContent ?? '' } : undefined
+
+    // The frame of a group. Its own element has no size; the frame is drawn inside it.
+    const group = element.querySelector('.gframe')
+    if (group) {
+      const bar = group.querySelector('.gframe__title')
+      const label = textOf(group.querySelector('.gframe__name'))
+      if (bar && label) {
+        const barBox = boxOf(bar)
+        frames.push({ box: boxOf(group), titleBottom: barBox.y + barBox.height, name: label })
+      }
+      continue
+    }
 
     const box = boxOf(element)
     const titleBar = element.querySelector('.pnode__title')
@@ -98,7 +112,7 @@ export function captureScene(
     wires.push({ from, to, kind: wire.kind, color: graph.types.get(wire.type)?.color ?? FALLBACK_COLOR })
   }
 
-  return { title, nodes, wires }
+  return { title, nodes, wires, frames }
 }
 
 const anchorKey = (node: string, handle: string) => `${node}\n${handle}`
