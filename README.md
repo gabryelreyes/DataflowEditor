@@ -56,6 +56,7 @@ Rules:
 | Remove a wire | Select it, then `Del` or the "Disconnect" button |
 | Remove a node | Select it, then `Del`; its wires and its saved position go with it |
 | Jump to a problem | Click it in the Problems list |
+| Make room for the text | `▾` at the right of the Problems header minimizes the panel, also while there are problems; the counts stay visible |
 | Highlight one type | Hover it in the Types legend |
 | See what a node is wired to | Select it: its wires, the nodes they lead to and the ports they end at stand out, the rest is dimmed |
 | Undo a canvas change | `Ctrl+Z` in the text editor |

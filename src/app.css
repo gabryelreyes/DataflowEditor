@@ -269,6 +269,16 @@ button {
   max-height: 48vh;
 }
 
+/* Only the header is left: the counts on the Problems tab still show what is wrong. */
+.problems.is-minimized {
+  height: auto;
+  overflow: hidden;
+}
+
+.problems.is-minimized .pane-header {
+  border-bottom: 0;
+}
+
 .tabs {
   gap: 2px;
   padding: 0 6px;
@@ -293,6 +303,23 @@ button {
 
 .tab:hover {
   color: var(--text-muted);
+}
+
+.tabs__toggle {
+  margin-left: auto;
+  width: 24px;
+  height: 22px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-faint);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tabs__toggle:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .tab.is-active {

@@ -29,6 +29,8 @@ export function App() {
   } = useDocument()
   const [focusType, setFocusType] = useState<string | null>(null)
   const [showText, setShowText] = useState(true)
+  // Kept here, so the panel stays minimized when another document is opened.
+  const [panelMinimized, setPanelMinimized] = useState(false)
   const editor = useRef<CodeEditorHandle>(null)
 
   const connect = useCallback(
@@ -188,6 +190,8 @@ export function App() {
               onFormat={format}
               diagnostics={state.diagnostics}
               onOpenDiagnostic={openDiagnostic}
+              panelMinimized={panelMinimized}
+              onMinimizePanel={setPanelMinimized}
             />
           }
           right={
