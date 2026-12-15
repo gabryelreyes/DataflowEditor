@@ -67,6 +67,104 @@ export async function layoutGraph(
   return positions
 }
 
+/**
+ * What the layered layout leaves to be desired for wires drawn as curves from
+ * port to port: columns move apart where a bundle of wires would otherwise run
+ * too steep to tell its wires apart, then nodes move off the wires of others.
+ * Done twice, as each step changes what the other one sees.
+ */
+export function tidyLayout(
+  nodes: LayoutNode[],
+  edges: LayoutEdge[],
+  positions: ReadonlyMap<string, XYPosition>,
+): Map<string, XYPosition> {
+  let result = new Map(positions)
+  for (let round = 0; round < 2; round++) result = clearWires(nodes, edges, spreadColumns(nodes, edges, result))
+  return result
+}
+
+// --- room for bundles of wires --------------------------------------------------
+// The layout keeps every pair of columns the same distance apart. Wires that
+// leave one node side by side and have a long way up or down then all turn
+// steep in that short distance, and run so close together that they look like
+// one. A wire is only as steep as its rise is long compared to its run, so the
+// columns are moved apart until such wires have run enough.
+
+/** Run a wire needs for each pixel it rises or falls, when another runs along it: keeps wires from neighbouring ports about 8px apart. */
+const RUN_PER_RISE = 0.7
+/** No wire is given more run than this, however far it rises. */
+const MAX_RUN = 460
+
+/**
+ * Moves the columns of a left-to-right layout apart where two or more wires
+ * from one node, or to one node, cross to the next column steeply in the same
+ * direction. A lone steep wire is easy to follow and changes nothing. Nodes
+ * keep their height and their order; columns are only ever moved to the right.
+ */
+export function spreadColumns(
+  nodes: LayoutNode[],
+  edges: LayoutEdge[],
+  positions: ReadonlyMap<string, XYPosition>,
+): Map<string, XYPosition> {
+  const placed = nodes.filter((node) => positions.has(node.id))
+  const left = (node: LayoutNode) => positions.get(node.id)?.x ?? 0
+
+  // A column is a run of nodes that overlap sideways.
+  const columnOf = new Map<string, number>()
+  let column = -1
+  let right = -Infinity
+  for (const node of [...placed].sort((a, b) => left(a) - left(b))) {
+    if (left(node) >= right) column++
+    right = Math.max(right, left(node) + node.width)
+    columnOf.set(node.id, column)
+  }
+
+  const ports = new Map<string, PortAt>()
+  for (const node of placed) for (const port of node.ports) ports.set(port.id, { node: node.id, port })
+  const end = ({ node, port }: PortAt) => {
+    const at = positions.get(node)
+    return { x: (at?.x ?? 0) + port.x, y: (at?.y ?? 0) + port.y }
+  }
+
+  // For each bundle, how much run each of its wires lacks. A bundle is the
+  // wires that leave a node, or arrive at one, for the next column and go the
+  // same way, up or down.
+  const bundles = new Map<string, { gap: number; lacks: number[] }>()
+  for (const edge of edges) {
+    const from = ports.get(edge.fromPort)
+    const to = ports.get(edge.toPort)
+    const gap = from && columnOf.get(from.node)
+    if (!from || !to || gap === undefined || columnOf.get(to.node) !== gap + 1) continue
+    const run = end(to).x - end(from).x
+    const rise = end(to).y - end(from).y
+    const lack = Math.min(RUN_PER_RISE * Math.abs(rise), MAX_RUN) - run
+    for (const key of [`out\n${from.node}`, `in\n${to.node}`]) {
+      const id = `${key}\n${rise > 0 ? 'down' : 'up'}`
+      const bundle = bundles.get(id) ?? { gap, lacks: [] }
+      bundle.lacks.push(lack)
+      bundles.set(id, bundle)
+    }
+  }
+
+  /** How much wider the gap after each column has to get. */
+  const widen: number[] = []
+  for (const { gap, lacks } of bundles.values()) {
+    // The second steepest: it takes two steep wires to make a bundle hard to read.
+    const lack = lacks.sort((a, b) => b - a)[1]
+    if (lack !== undefined && lack > (widen[gap] ?? 0)) widen[gap] = Math.ceil(lack)
+  }
+
+  const result = new Map<string, XYPosition>()
+  for (const node of placed) {
+    const at = positions.get(node.id)
+    const own = columnOf.get(node.id) ?? 0
+    let shift = 0
+    for (let gap = 0; gap < own; gap++) shift += widen[gap] ?? 0
+    if (at) result.set(node.id, { x: at.x + shift, y: at.y })
+  }
+  return result
+}
+
 // --- keeping nodes off wires ------------------------------------------------------
 // The layered layout reserves a lane for every wire, but the canvas draws each
 // wire as one curve from port to port, which can run straight through a node in

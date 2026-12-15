@@ -27,7 +27,7 @@ import {
 } from '../core/model'
 import { HighlightContext, useGraph } from '../graph-context'
 import { handlePort, inHandle, outHandle, UNPLACED } from '../handles'
-import { clearWires, layoutGraph, type LayoutEdge, type LayoutNode, type LayoutPort } from '../layout'
+import { clearWires, layoutGraph, tidyLayout, type LayoutEdge, type LayoutNode, type LayoutPort } from '../layout'
 import { PortNode } from './PortNode'
 import { DragWire, WireEdge, type WireEdgeType } from './WireEdge'
 
@@ -205,7 +205,7 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
             if (full) autoSignature.current = signature
             place(
               full
-                ? clearWires(sizes, wires, computed)
+                ? tidyLayout(sizes, wires, computed)
                 : placeNewNodes(computed, new Set(unplaced), current, sizes, wires),
             )
             if (full) {
