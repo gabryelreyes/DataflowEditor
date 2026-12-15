@@ -52,6 +52,19 @@ wires:
     ],
   },
   {
+    tab: 'Groups',
+    example: `nodes:
+  camera: { produces: { frame: image } }
+  detector: { requires: { frame: image } }
+groups:
+  vision: [camera, detector]`,
+    notes: [
+      'A group is a frame around nodes that moves as one. It changes nothing about the nodes or the wires.',
+      'A node is in one group at most. A group cannot have the name of a node.',
+      'In `layout`, a group has a position on the canvas and its nodes have positions inside the group.',
+    ],
+  },
+  {
     tab: 'One-line',
     example: `nodes:
   camera: { produces: { frame: image } }
@@ -96,7 +109,7 @@ wires:
   {
     tab: 'Keys',
     notes: [
-      'Suggestions appear while you type: section and key names, known types for ports, and under `wires` the open inputs and the outputs that fit each of them.',
+      'Suggestions appear while you type: section and key names, known types for ports, under `wires` the open inputs and the outputs that fit each of them, and in a group the nodes that are in none.',
     ],
     keys: [
       ['Tab', 'Indent the line or selection; pick a suggestion'],

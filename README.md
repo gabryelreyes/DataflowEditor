@@ -26,8 +26,14 @@ wires:                       # input: output, both `node.port`
                              # fusion.pose_gps is open: the canvas suggests
                              # every output of type `pose`
 
+groups:                      # optional: frames around nodes
+  sources: [camera, odometry]
+
 layout:                      # written by the editor when you drag nodes
-  fusion: { x: 320, y: 40 }
+  sources: { x: 0, y: 0 }    # a group: where it is on the canvas
+  camera: { x: 0, y: 0 }     # a node in a group: its place inside the group
+  odometry: { x: 0, y: 90 }
+  fusion: { x: 320, y: 40 }  # any other node: where it is on the canvas
 ```
 
 Rules:
@@ -46,6 +52,9 @@ Rules:
   text that is wrong: YAML syntax, a wire that names a port that does not exist
   or joins two types, two wires on one input.
 - Types that are used but not listed under `types` get an automatic colour.
+- A group is a frame around nodes that moves as one unit. It changes nothing
+  about the nodes or the wires. A node is in one group at most, groups do not
+  hold groups, and a group cannot have the name of a node.
 
 ## Using the editor
 
@@ -57,6 +66,11 @@ Rules:
 | Remove every wire of a node | Select the node, then "Disconnect all" above it |
 | Remove a node | Select it, then `Del`; its wires and its saved position go with it |
 | Rename a node or a port | Double-click its name on the canvas, then `Enter`; `Esc` cancels. The name changes under `nodes:` and in every wire and position that uses it |
+| Group nodes | Select them (`Ctrl`+click for more than one), then "Group", top right. The group is named `group1`; double-click its title to rename it |
+| Move a group | Drag its title: its nodes move with it |
+| Add a node to a group | Drop it on the group's frame |
+| Take a node out of a group | Select it, then "Remove from group" |
+| Dissolve a group | Click its title, then "Ungroup" above it or `Del`; its nodes stay |
 | Jump to a problem | Click it in the Problems list |
 | Make room for the text | `▾` at the right of the Problems header minimizes the panel, also while there are problems; the counts stay visible |
 | Highlight one type | Hover it in the Types legend |
@@ -72,8 +86,8 @@ Rules:
 Canvas changes are written into the text in place: comments and formatting are
 kept. Wiring only adds, changes or removes a line under `wires:` and never
 touches a node definition. Deleting or renaming a node changes it in `nodes:`,
-`wires:` and `layout:` in one step; renaming a port changes it in its node and
-in its wires.
+`wires:`, `groups:` and `layout:` in one step; renaming a port changes it in
+its node and in its wires. Grouping only touches `groups:` and `layout:`.
 
 **Layout.** Without a `layout` section the nodes are arranged automatically,
 again whenever nodes or ports change. Dragging a node saves the position of
@@ -83,6 +97,14 @@ off the wires of other nodes where that is possible, including the dashed
 suggestions; wires may cross each other. Columns are moved apart where several
 wires between the same nodes would otherwise run too steep to tell apart. Nodes
 you drag go where you put them.
+
+**Groups.** A group's frame is always the box around its nodes; only its title
+takes the pointer. Saved positions of grouped nodes are relative to their
+group, so moving a group changes one line of `layout`. The automatic layout
+keeps the nodes of a group together and everything else out of its frame; a
+wire may still cross a frame. Grouping, joining and leaving keep every node
+where it is once positions are saved; before that the diagram is arranged
+again.
 
 **Storage.** The document is kept in the browser between visits. "Open…" and
 "Save" (`Ctrl+S`) read and write `.yaml` files: in Chromium over https or
@@ -155,5 +177,6 @@ If the volume gets out of step with `package-lock.json`, reset it with
 | `src/core/` | Spec parsing, checks, wire derivation and text edits. No UI code; covered by unit tests. |
 | `src/components/` | Canvas, node, wire, text editor, problems list. |
 | `src/useDocument.ts` | The open document: text, parsed graph, browser storage, file open/save. |
-| `src/layout.ts` | Automatic layout (ELK), then passes that give bundles of wires room and move nodes off wires. |
+| `src/layout.ts` | Automatic layout (ELK), then passes that give bundles of wires room and move nodes off wires. Groups are laid out as blocks. |
+| `src/frames.ts` | The frames of groups: their geometry, and how moving one moves its nodes. |
 | `src/export/` | SVG and PNG export: reads the diagram off the canvas and draws it as a standalone SVG. |

@@ -59,4 +59,14 @@ describe('built-in documents', () => {
       ['`logger` has no source for `diagnostics`.', 'No node produces this type.'],
     ])
   })
+
+  it('has a topic on groups whose example groups two nodes', () => {
+    const { graph } = exampleOf('Groups')
+    expect([...graph!.groups]).toEqual([['vision', ['camera', 'detector']]])
+  })
+
+  it('the sample has a group', () => {
+    expect(parseSpec(SAMPLE_YAML).graph!.groups.get('sensors')).toEqual(['imu', 'gps', 'wheel_encoder'])
+    expect(errorsOf(SAMPLE_YAML)).toEqual([])
+  })
 })

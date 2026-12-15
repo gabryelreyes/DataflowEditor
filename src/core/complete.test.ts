@@ -83,10 +83,11 @@ describe('completeAt', () => {
   })
 
   it('offers the sections that are missing at the top level', () => {
-    expect(at('|')?.labels).toEqual(['nodes', 'types', 'wires'])
+    expect(at('|')?.labels).toEqual(['nodes', 'types', 'wires', 'groups'])
     expect(at('|')?.options[2]?.insert).toBe('wires:\n\t${}')
-    expect(at(`${BASE}|`)).toBeNull()
-    expect(at('nodes:\n  a:\nwi|')?.labels).toEqual(['types', 'wires'])
+    expect(at(`${BASE}|`)?.labels).toEqual(['groups'])
+    expect(at(`${BASE}groups:\n|`)).toBeNull()
+    expect(at('nodes:\n  a:\nwi|')?.labels).toEqual(['types', 'wires', 'groups'])
   })
 
   it('offers undeclared types and `color` in the types section', () => {
@@ -113,5 +114,41 @@ describe('completeAt', () => {
     expect(completeAt(text, text.length, quoted)?.options[0]?.insert).toBe('"my view.t": ')
     const value = `${text}"my view.t": `
     expect(completeAt(value, value.length, quoted)?.options[0]?.insert).toBe('"front camera.t"')
+  })
+
+  describe('groups', () => {
+    const grouped = `${BASE}groups:\n  vision: [camera]\n`
+    const groupedGraph = parseSpec(grouped).graph!
+    const offer = (text: string) =>
+      completeAt(text.replace('|', ''), text.indexOf('|'), groupedGraph)?.options.map((o) => o.label)
+
+    it('offers groups as a section, once', () => {
+      expect(at('nodes:\n  a: {}\n|')?.labels).toContain('groups')
+      expect(offer(`${grouped}|`) ?? []).not.toContain('groups')
+    })
+
+    it('offers the nodes that are in no group inside a group list', () => {
+      expect(offer(`${grouped}  nav: [|`)).toEqual(['odometry', 'gps', 'fusion'])
+      expect(offer(`${grouped}  nav: [gps, |`)).toEqual(['odometry', 'fusion'])
+      expect(offer(`${grouped}  nav: [gps, |, "fusion"]`)).toEqual(['odometry'])
+      expect(offer(`${grouped}  nav:\n    - |`)).toEqual(['odometry', 'gps', 'fusion'])
+    })
+
+    it('completes the word being typed, and quotes a name that needs it', () => {
+      const result = completeAt(`${grouped}  nav: [od`, `${grouped}  nav: [od`.length, groupedGraph)
+      expect(result && `${grouped}  nav: [od`.slice(result.from)).toBe('od')
+      expect(result?.eager).toBe(true)
+
+      const spaced = parseSpec('nodes:\n  "front camera": {}\n').graph!
+      const text = 'nodes:\n  "front camera": {}\ngroups:\n  g: ['
+      expect(completeAt(text, text.length, spaced)?.options[0]).toMatchObject({
+        label: 'front camera',
+        insert: '"front camera"',
+      })
+    })
+
+    it('has nothing to offer for the name of a group', () => {
+      expect(offer(`${grouped}  |`)).toBeUndefined()
+    })
   })
 })

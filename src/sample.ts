@@ -57,6 +57,9 @@ wires:
   controller.path: planner.path
   controller.pose: fusion.pose
   logger.cmd: controller.cmd
+
+groups:
+  sensors: [imu, gps, wheel_encoder]
 `
 
 export const STARTER_NAME = 'untitled.yaml'
