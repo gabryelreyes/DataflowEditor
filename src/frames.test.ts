@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { frameBox, frameBoxes, frameGroup, frameId, routeFrameChanges } from './frames'
+import { frameAt, frameBox, frameBoxes, frameGroup, frameId, routeFrameChanges } from './frames'
 
 describe('frameBox', () => {
   it('boxes its members with padding and room for the title', () => {
@@ -91,5 +91,23 @@ describe('frames as canvas nodes', () => {
     const result = routeFrameChanges(changes, frames, groups, positions)
     expect(result.nodes).toEqual(changes)
     expect(result.selected.size).toBe(0)
+  })
+})
+
+describe('frameAt', () => {
+  const frames = new Map([
+    ['big', { x: 0, y: 0, width: 400, height: 400 }],
+    ['small', { x: 100, y: 100, width: 50, height: 50 }],
+  ])
+
+  it('finds the frame under a point, the smallest one when frames overlap', () => {
+    expect(frameAt({ x: 10, y: 10 }, frames)).toBe('big')
+    expect(frameAt({ x: 120, y: 120 }, frames)).toBe('small')
+    expect(frameAt({ x: 500, y: 10 }, frames)).toBeNull()
+  })
+
+  it('counts the edge of a frame as inside', () => {
+    expect(frameAt({ x: 400, y: 400 }, frames)).toBe('big')
+    expect(frameAt({ x: 400.5, y: 400 }, frames)).toBeNull()
   })
 })

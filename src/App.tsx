@@ -16,7 +16,13 @@ import {
   type Selection,
 } from './core/edit'
 import { formatSpec } from './core/format'
-import { renameGroup as renameGroupIn, ungroup as ungroupIn } from './core/group-edit'
+import {
+  groupNodes as groupNodesIn,
+  joinGroup as joinGroupIn,
+  leaveGroup as leaveGroupIn,
+  renameGroup as renameGroupIn,
+  ungroup as ungroupIn,
+} from './core/group-edit'
 import { findPort, type PortRef, type WireRef, type XY } from './core/model'
 import type { Diagnostic } from './core/parse'
 import { exportImage, type ImageFormat } from './export/export'
@@ -75,6 +81,13 @@ export function App() {
     },
     [edit, showNotice, state.graph],
   )
+  const groupNodes = useCallback((nodes: string[]) => edit((text) => groupNodesIn(text, nodes)), [edit])
+  const leaveGroup = useCallback((nodes: string[]) => edit((text) => leaveGroupIn(text, nodes)), [edit])
+  const joinGroup = useCallback(
+    (group: string, nodes: string[], positions: Map<string, XY>) =>
+      edit((text) => joinGroupIn(text, group, nodes, positions)),
+    [edit],
+  )
   const ungroup = useCallback((group: string) => edit((text) => ungroupIn(text, group)), [edit])
   const renameGroup = useCallback(
     (from: string, to: string) => {
@@ -105,10 +118,27 @@ export function App() {
       readOnly: !state.valid,
       renameNode,
       renamePort,
+      groupNodes,
+      leaveGroup,
+      joinGroup,
       ungroup,
       renameGroup,
     }),
-    [state.graph, state.valid, focusType, connect, disconnect, remove, renameNode, renamePort, ungroup, renameGroup],
+    [
+      state.graph,
+      state.valid,
+      focusType,
+      connect,
+      disconnect,
+      remove,
+      renameNode,
+      renamePort,
+      groupNodes,
+      leaveGroup,
+      joinGroup,
+      ungroup,
+      renameGroup,
+    ],
   )
 
   const openDiagnostic = useCallback(

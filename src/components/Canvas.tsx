@@ -23,13 +23,14 @@ import { FALLBACK_COLOR } from '../core/colors'
 import {
   deriveWires,
   findPort,
+  groupOf,
   highlightFor,
   layoutSignature,
   possibleWires,
   type Graph,
   type XY,
 } from '../core/model'
-import { frameBoxes, frameGroup, frameId, routeFrameChanges, type Box } from '../frames'
+import { frameAt, frameBoxes, frameGroup, frameId, routeFrameChanges, type Box } from '../frames'
 import { HighlightContext, useGraph } from '../graph-context'
 import { handlePort, inHandle, outHandle, UNPLACED } from '../handles'
 import { clearWires, layoutGraph, tidyLayout, type LayoutEdge, type LayoutNode, type LayoutPort } from '../layout'
@@ -62,7 +63,7 @@ interface CanvasProps {
 }
 
 export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }: CanvasProps) {
-  const { graph, focusType, setFocusType, connect, remove } = useGraph()
+  const { graph, focusType, setFocusType, connect, remove, groupNodes, leaveGroup, joinGroup } = useGraph()
   const flow = useReactFlow()
   // The nodes of the diagram. The frames of its groups are worked out from them, further down.
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
@@ -161,6 +162,13 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
     })
     return [...frameNodes, ...nodes]
   }, [frames, selectedGroups, nodes])
+
+  // What the buttons for groups act on: the selected nodes, in the order of the diagram.
+  const selectedNodes = useMemo(() => (selectedKey === '' ? [] : selectedKey.split('\n')), [selectedKey])
+  const selectedMembers = useMemo(() => {
+    const grouped = groupOf(graph)
+    return selectedNodes.filter((node) => grouped.has(node))
+  }, [graph, selectedNodes])
 
   const onShownChange = useCallback<OnNodesChange<Node>>(
     (changes) => {
@@ -325,16 +333,21 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
     dragStart.current = new Map(dragged.map((node) => [node.id, node.position]))
   }, [])
   const savePositions = useCallback(
-    (dragged: Node[]) => {
+    (dragged: Node[], held?: Node) => {
       if (readOnly) return
       const moved = dragged.some((node) => {
         const start = dragStart.current.get(node.id)
         return !start || start.x !== node.position.x || start.y !== node.position.y
       })
       if (!moved) return
-      onSavePositions(positionsAfterDrag(flow.getNodes(), dragged, graph.groups))
+      const all = flow.getNodes()
+      const positions = positionsAfterDrag(all, dragged, graph.groups)
+      // Nodes that are in no group join the one they are dropped on. One change to the spec, like any drag.
+      const group = dropTarget(all, dragged, held, positions, graph)
+      if (group === null) onSavePositions(positions)
+      else joinGroup(group, dragged.map((node) => node.id), positions)
     },
-    [flow, readOnly, graph.groups, onSavePositions],
+    [flow, readOnly, graph, onSavePositions, joinGroup],
   )
 
   return (
@@ -352,7 +365,7 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
         onConnect={onConnect}
         onBeforeDelete={onBeforeDelete}
         onNodeDragStart={(_event, _node, dragged) => rememberStart(dragged)}
-        onNodeDragStop={(_event, _node, dragged) => savePositions(dragged)}
+        onNodeDragStop={(_event, node, dragged) => savePositions(dragged, node)}
         onSelectionDragStart={(_event, dragged) => rememberStart(dragged)}
         onSelectionDragStop={(_event, dragged) => savePositions(dragged)}
         isValidConnection={isValidConnection}
@@ -403,7 +416,27 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
           </Panel>
         )}
 
-        <Panel position="top-right">
+        <Panel position="top-right" className="actions">
+          {!readOnly && selectedNodes.length > 0 && (
+            <button
+              type="button"
+              className="btn"
+              title="Put the selected nodes in a new group"
+              onClick={() => groupNodes(selectedNodes)}
+            >
+              Group
+            </button>
+          )}
+          {!readOnly && selectedMembers.length > 0 && (
+            <button
+              type="button"
+              className="btn"
+              title="Take the selected nodes out of their group"
+              onClick={() => leaveGroup(selectedMembers)}
+            >
+              Remove from group
+            </button>
+          )}
           <button
             type="button"
             className="btn"
@@ -432,6 +465,7 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
             </span>
             <span>drag from port to port to connect</span>
             <span>double-click a name to rename</span>
+            {graph.groups.size > 0 && <span>drop a node on a group to add it</span>}
             <span>
               select a node or wire, then <kbd>Del</kbd> to remove
             </span>
@@ -553,6 +587,37 @@ function positionsAfterDrag(all: Node[], dragged: Node[], groups: Graph['groups'
     }
   }
   return positions
+}
+
+/**
+ * The group that nodes dragged to `positions` are to join: the one whose frame
+ * holds the centre of the node the pointer held, or of the dragged nodes
+ * together when they were moved as a selection. Only nodes that are in no
+ * group join one by being dropped; null when there is nothing to join.
+ */
+function dropTarget(
+  all: Node[],
+  dragged: Node[],
+  held: Node | undefined,
+  positions: ReadonlyMap<string, XY>,
+  graph: Graph,
+): string | null {
+  const grouped = groupOf(graph)
+  if (dragged.length === 0 || dragged.some((node) => isFrame(node) || grouped.has(node.id))) return null
+
+  const boxes = new Map<string, Box>()
+  for (const node of all) {
+    const at = positions.get(node.id)
+    const { width, height } = node.measured ?? {}
+    if (at && width && height) boxes.set(node.id, { ...at, width, height })
+  }
+  const dropped = (held ? [held] : dragged).flatMap((node) => boxes.get(node.id) ?? [])
+  if (dropped.length === 0) return null
+  const left = Math.min(...dropped.map((box) => box.x))
+  const top = Math.min(...dropped.map((box) => box.y))
+  const right = Math.max(...dropped.map((box) => box.x + box.width))
+  const bottom = Math.max(...dropped.map((box) => box.y + box.height))
+  return frameAt({ x: (left + right) / 2, y: (top + bottom) / 2 }, frameBoxes(boxes, graph.groups))
 }
 
 /** The one node that has another name than in `previous` and is otherwise the same, if that is all that changed among the nodes. */

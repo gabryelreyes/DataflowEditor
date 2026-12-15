@@ -44,6 +44,21 @@ export function frameBoxes(boxes: ReadonlyMap<string, Box>, groups: Groups): Map
   return result
 }
 
+/** The group whose frame the point is in: the smallest such frame where frames overlap. Null when it is in none. */
+export function frameAt(point: XYPosition, frames: ReadonlyMap<string, Box>): string | null {
+  let found: string | null = null
+  let area = Infinity
+  for (const [group, box] of frames) {
+    const inside =
+      point.x >= box.x && point.x <= box.x + box.width && point.y >= box.y && point.y <= box.y + box.height
+    if (inside && box.width * box.height < area) {
+      found = group
+      area = box.width * box.height
+    }
+  }
+  return found
+}
+
 const FRAME_PREFIX = 'group.'
 
 /** The id of the canvas node that is the frame of a group. A node name has no dot, so it is never one of those. */

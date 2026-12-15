@@ -932,6 +932,12 @@ button {
 
 /* ---------- canvas panels ---------- */
 
+/* The buttons in the corner of the canvas. */
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
 .banner {
   max-width: 60%;
   padding: 6px 12px;

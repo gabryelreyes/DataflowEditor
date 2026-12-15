@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type { PortSide, Selection } from './core/edit'
-import type { Graph, Highlight, PortRef, WireRef } from './core/model'
+import type { Graph, Highlight, PortRef, WireRef, XY } from './core/model'
 
 export interface GraphContextValue {
   graph: Graph
@@ -19,6 +19,12 @@ export interface GraphContextValue {
   renameNode: (from: string, to: string) => void
   /** Renames an input (`requires`) or output (`produces`) of a node in the spec, with its wires. */
   renamePort: (port: PortRef, side: PortSide, to: string) => void
+  /** Puts the nodes in a new group in the spec. They stay where they are. */
+  groupNodes: (nodes: string[]) => void
+  /** Takes the nodes out of their groups in the spec. They stay where they are. */
+  leaveGroup: (nodes: string[]) => void
+  /** Adds the nodes to a group in the spec, and saves where every node is on the canvas. */
+  joinGroup: (group: string, nodes: string[], positions: Map<string, XY>) => void
   /** Dissolves a group in the spec. Its nodes stay where they are. */
   ungroup: (group: string) => void
   /** Renames a group in the spec, with its position. */
