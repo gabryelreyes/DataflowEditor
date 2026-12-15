@@ -268,6 +268,21 @@ describe('layout', () => {
   })
 })
 
+describe('deleteSelection with wires written in another order than the nodes', () => {
+  const text =
+    'nodes:\n  a: { produces: { t: t } }\n  b: { requires: { t: t }, produces: { u: u } }\n  c: { requires: { u: u } }\n  d: { requires: { t: t } }\nwires:\n  c.u: b.u\n  d.t: a.t\n  b.t: a.t\n'
+
+  it('removes a node and its wire in place', () => {
+    expect(deleteSelection(text, { nodes: ['d'], inputs: [] })).toBe(
+      text.replace('  d: { requires: { t: t } }\n', '').replace('  d.t: a.t\n', ''),
+    )
+  })
+
+  it('removes a wire in place', () => {
+    expect(deleteSelection(text, { nodes: [], inputs: [ref('c.u')] })).toBe(text.replace('  c.u: b.u\n', ''))
+  })
+})
+
 describe('renameNode', () => {
   it('renames the node, the wires from it and its position, and nothing else', () => {
     const result = renameNode(SPEC, 'sensor', 'lidar')!

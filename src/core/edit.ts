@@ -96,7 +96,7 @@ export function deleteSelection(text: string, selection: Selection): string | nu
       }
     }
   }
-  const shape = (graph: Graph) => JSON.stringify([[...graph.nodes], [...graph.sources]])
+  const shape = (graph: Graph) => JSON.stringify([[...graph.nodes], sortedSources(graph)])
   const accept = (candidate: string | null) => {
     if (candidate === null) return null
     const after = parseSpec(candidate).graph
@@ -269,14 +269,16 @@ function renamed(graph: Graph, to: (ref: PortRef, side: PortSide) => PortRef): G
   return result
 }
 
+/** Wires by input. A graph lists them in the order they are written, which need not be that of the nodes. */
+const sortedSources = (graph: Graph) => [...graph.sources].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+
 /** The candidate when it reads as exactly the graph that was wanted, otherwise null. */
 function checked(candidate: string, expected: Graph): string | null {
   const shape = (graph: Graph) =>
     JSON.stringify([
       [...graph.types],
       [...graph.nodes],
-      // Wires are listed in the order they are written, which a rename does not promise to keep.
-      [...graph.sources].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      sortedSources(graph),
     ])
   const after = parseSpec(candidate).graph
   return after && shape(after) === shape(expected) && samePositions(after.positions, expected.positions)
