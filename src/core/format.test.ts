@@ -3,6 +3,7 @@ import { SAMPLE_YAML, STARTER_YAML } from '../sample'
 import { HELP_TOPICS } from '../syntax-help'
 import { deleteSelection, setSource, writeLayout } from './edit'
 import { formatSpec } from './format'
+import { groupNodes, joinGroup } from './group-edit'
 import type { Graph, Port } from './model'
 import { parseSpec, type Diagnostic } from './parse'
 
@@ -176,5 +177,17 @@ layout:
     expect(formatSpec(placed)).toBe(placed)
     const smaller = deleteSelection(placed, { nodes: ['gps', 'lister'], inputs: [] })!
     expect(formatSpec(smaller)).toBe(smaller)
+  })
+
+  it('what the canvas writes about groups is already formatted', () => {
+    const grouped = groupNodes(CLEAN, ['imu', 'odometry'])!
+    expect(grouped).toContain('\ngroups:\n  group1: [imu, odometry]\n')
+    expect(formatSpec(grouped)).toBe(grouped)
+    const joined = joinGroup(grouped, 'group1', ['gps'])!
+    expect(joined).toContain('  group1: [imu, odometry, gps]\n')
+    expect(formatSpec(joined)).toBe(joined)
+    const placed = writeLayout(joined, new Map([['imu', { x: 1, y: 2 }], ['gps', { x: 30, y: 0 }]]))!
+    expect(placed).toContain('\nlayout:\n  group1: { x: 1, y: 0 }\n  imu: { x: 0, y: 2 }\n  gps: { x: 29, y: 0 }\n')
+    expect(formatSpec(placed)).toBe(placed)
   })
 })

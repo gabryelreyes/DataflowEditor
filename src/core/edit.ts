@@ -298,16 +298,16 @@ export function clearLayout(text: string): string | null {
 
 // --- names --------------------------------------------------------------------
 
-type Replacement = [range: Range, text: string]
+export type Replacement = [range: Range, text: string]
 
 /** Notes that the name written at `node` is to become `name`. False when it is not written as plain text. */
-function rename(edits: Replacement[], node: unknown, name: string): boolean {
+export function rename(edits: Replacement[], node: unknown, name: string): boolean {
   const range = isScalar(node) ? rangeOf(node) : undefined
   if (range) edits.push([range, formatName(name)])
   return range !== undefined
 }
 
-function replaceAll(text: string, edits: Replacement[]): string {
+export function replaceAll(text: string, edits: Replacement[]): string {
   let result = text
   // Last first, so the offsets of the ones still to go stay valid.
   for (const [range, insert] of [...edits].sort((a, b) => b[0][0] - a[0][0])) {
@@ -344,7 +344,7 @@ function renamed(graph: Graph, to: (ref: PortRef, side: PortSide) => PortRef): G
 }
 
 /** Wires by input. A graph lists them in the order they are written, which need not be that of the nodes. */
-const sortedSources = (graph: Graph) => [...graph.sources].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+export const sortedSources = (graph: Graph) => [...graph.sources].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 
 /** The candidate when it reads as exactly the graph that was wanted, otherwise null. */
 function checked(candidate: string, expected: Graph): string | null {
@@ -643,7 +643,7 @@ function layoutBlock(positions: ReadonlyMap<string, XY>): string {
 }
 
 /** Writes the section as a block at the left margin, or removes it when `positions` is null. */
-function targetedLayout(text: string, positions: ReadonlyMap<string, XY> | null): string | null {
+export function targetedLayout(text: string, positions: ReadonlyMap<string, XY> | null): string | null {
   const doc = parseDocument(text)
   const root = doc.contents
   if (root !== null && !(isMap(root) && !root.flow)) return null
@@ -661,7 +661,7 @@ function targetedLayout(text: string, positions: ReadonlyMap<string, XY> | null)
     : splice(text, section.start, section.end, layoutBlock(positions))
 }
 
-function rebuiltLayout(text: string, positions: ReadonlyMap<string, XY> | null): string | null {
+export function rebuiltLayout(text: string, positions: ReadonlyMap<string, XY> | null): string | null {
   const doc = parseDocument(text)
   if (!isMap(doc.contents)) return null
   if (positions === null) {
@@ -679,7 +679,7 @@ function rebuiltLayout(text: string, positions: ReadonlyMap<string, XY> | null):
 const splice = (text: string, from: number, to: number, insert: string) =>
   text.slice(0, from) + insert + text.slice(to)
 
-function samePositions(a: ReadonlyMap<string, XY>, b: ReadonlyMap<string, XY>): boolean {
+export function samePositions(a: ReadonlyMap<string, XY>, b: ReadonlyMap<string, XY>): boolean {
   if (a.size !== b.size) return false
   for (const [node, position] of a) {
     const other = b.get(node)
