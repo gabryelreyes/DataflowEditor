@@ -70,7 +70,9 @@ and `layout:` in one step.
 **Layout.** Without a `layout` section the nodes are arranged automatically,
 again whenever nodes or ports change. Dragging a node saves the position of
 every node, and from then on only new nodes are placed automatically.
-"Auto-layout" removes the saved positions.
+"Auto-layout" removes the saved positions. A node placed automatically is kept
+off the wires of other nodes where that is possible, including the dashed
+suggestions; wires may cross each other. Nodes you drag go where you put them.
 
 **Storage.** The document is kept in the browser between visits. "Open…" and
 "Save" (`Ctrl+S`) read and write `.yaml` files: in Chromium over https or
@@ -143,5 +145,5 @@ If the volume gets out of step with `package-lock.json`, reset it with
 | `src/core/` | Spec parsing, checks, wire derivation and text edits. No UI code; covered by unit tests. |
 | `src/components/` | Canvas, node, wire, text editor, problems list. |
 | `src/useDocument.ts` | The open document: text, parsed graph, browser storage, file open/save. |
-| `src/layout.ts` | Automatic layout (ELK). |
+| `src/layout.ts` | Automatic layout (ELK), then a pass that moves nodes off wires. |
 | `src/export/` | SVG and PNG export: reads the diagram off the canvas and draws it as a standalone SVG. |

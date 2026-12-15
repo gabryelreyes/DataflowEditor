@@ -26,7 +26,7 @@ import {
 } from '../core/model'
 import { useGraph } from '../graph-context'
 import { handlePort, inHandle, outHandle, UNPLACED } from '../handles'
-import { layoutGraph, type LayoutNode, type LayoutPort } from '../layout'
+import { clearWires, layoutGraph, type LayoutEdge, type LayoutNode, type LayoutPort } from '../layout'
 import { PortNode } from './PortNode'
 import { DragWire, WireEdge, type WireEdgeType } from './WireEdge'
 
@@ -186,11 +186,16 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
               return position ? { ...node, position, className: undefined } : node
             }),
           )
-        layoutGraph(sizes, toLayoutEdges(graph, sizes)).then(
+        const wires = toLayoutEdges(graph, sizes)
+        layoutGraph(sizes, wires).then(
           (computed) => {
             if (run !== layoutRun.current) return
             if (full) autoSignature.current = signature
-            place(full ? computed : placeNewNodes(computed, new Set(unplaced), current, sizes))
+            place(
+              full
+                ? clearWires(sizes, wires, computed)
+                : placeNewNodes(computed, new Set(unplaced), current, sizes, wires),
+            )
             if (full) {
               window.requestAnimationFrame(() => void flow.fitView({ padding: FIT_PADDING, duration: 300 }))
             }
@@ -198,7 +203,9 @@ export function Canvas({ readOnly, onSavePositions, onClearLayout }: CanvasProps
           (error: unknown) => {
             // Never leave nodes invisible: put the unplaced ones somewhere sensible.
             console.error('Automatic layout failed', error)
-            if (run === layoutRun.current) place(placeNewNodes(new Map(), new Set(unplaced), current, sizes))
+            if (run === layoutRun.current) {
+              place(placeNewNodes(new Map(), new Set(unplaced), current, sizes, wires))
+            }
           },
         )
       },
@@ -368,7 +375,7 @@ function measureNodes(flow: ReactFlowInstance, graph: Graph): LayoutNode[] {
 const portId = (node: string, handle: string) => `${node}\n${handle}`
 
 /** Layout edges between ports. A wire whose port has not been measured yet is left out. */
-function toLayoutEdges(graph: Graph, sizes: LayoutNode[]) {
+function toLayoutEdges(graph: Graph, sizes: LayoutNode[]): LayoutEdge[] {
   const known = new Set(sizes.flatMap((node) => node.ports.map((port) => port.id)))
   return possibleWires(graph)
     .map((wire, index) => ({
@@ -382,13 +389,14 @@ function toLayoutEdges(graph: Graph, sizes: LayoutNode[]) {
 /**
  * Positions for nodes that are new in a diagram whose other nodes are already
  * placed: where the automatic layout would put them, shifted into the frame of
- * the existing nodes and moved down until they overlap nothing.
+ * the existing nodes, moved down until they overlap nothing, then off the wires.
  */
 function placeNewNodes(
   computed: Map<string, XY>,
   unplaced: Set<string>,
   current: Node[],
   sizes: LayoutNode[],
+  wires: LayoutEdge[],
 ): Map<string, XY> {
   const GAP = 24
   const size = new Map(sizes.map((node) => [node.id, node]))
@@ -432,5 +440,10 @@ function placeNewNodes(
     occupied.push(box)
     targets.set(id, { x: box.x, y: box.y })
   }
+
+  // Only the new nodes move: the others stay where the user put them.
+  const all = new Map<string, XY>([...placed.map((node) => [node.id, node.position] as const), ...targets])
+  const cleared = clearWires(sizes, wires, all, unplaced)
+  for (const id of unplaced) targets.set(id, cleared.get(id) ?? targets.get(id) ?? { x: 0, y: 0 })
   return targets
 }
