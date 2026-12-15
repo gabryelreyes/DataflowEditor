@@ -1,4 +1,4 @@
-import { candidatesFor, findPort, inputKey, parseRef, refText, type Graph } from './model'
+import { candidatesFor, findPort, groupOf, inputKey, parseRef, refText, type Graph } from './model'
 import { formatName } from './yaml-util'
 
 export interface Suggestion {
@@ -34,8 +34,9 @@ const KEY_LINE = /^(\s*)(?:- )?(?:"([^"]*)"|'([^']*)'|([^\s:#"'][^:#]*?))\s*:(?:
 
 /**
  * What can be written at `offset`, given the nodes and types the spec already
- * has: section and key names, type names for ports, and under `wires` the
- * inputs that have no wire yet and the outputs that fit each of them.
+ * has: section and key names, type names for ports, under `wires` the inputs
+ * that have no wire yet and the outputs that fit each of them, and in a group
+ * the nodes that are in none.
  */
 export function completeAt(text: string, offset: number, graph: Graph): SuggestionList | null {
   const cursor = locate(text, offset)
@@ -52,6 +53,7 @@ export function completeAt(text: string, offset: number, graph: Graph): Suggesti
         { label: 'nodes', detail: 'section', insert: 'nodes:\n\t${}' },
         { label: 'types', detail: 'section', insert: 'types:\n\t${}' },
         { label: 'wires', detail: 'section', insert: 'wires:\n\t${}' },
+        { label: 'groups', detail: 'section', insert: 'groups:\n\t${}' },
       ].filter((option) => !new RegExp(`^${option.label}\\s*:`, 'm').test(text)),
     )
   }
@@ -102,6 +104,18 @@ export function completeAt(text: string, offset: number, graph: Graph): Suggesti
     return null
   }
 
+  if (section === 'groups') {
+    // The members of a group, as `[a, b]` or one to a line. Its name is the user's to invent.
+    if (path.length !== 2 || slot !== 'item') return null
+    const taken = new Set([...groupOf(graph).keys(), ...listedBeside(text, offset)])
+    return list(
+      [...graph.nodes.keys()]
+        .filter((node) => !taken.has(node))
+        .map((node) => ({ label: node, detail: 'node', insert: formatName(node) })),
+      true,
+    )
+  }
+
   if (section !== 'nodes' || name === undefined) return null
 
   if (path.length === 2 && slot === 'key') {
@@ -119,6 +133,22 @@ export function completeAt(text: string, offset: number, graph: Graph): Suggesti
   if (path.length === 4 && slot === 'value') return list(asTypes(), true)
 
   return null
+}
+
+/** The other items of the `[ ]` list the cursor is in, on its line. The item being typed is not one of them. */
+function listedBeside(text: string, offset: number): string[] {
+  const lineStart = text.lastIndexOf('\n', offset - 1) + 1
+  const lineEnd = text.indexOf('\n', offset)
+  const before = text.slice(lineStart, offset)
+  const after = text.slice(offset, lineEnd === -1 ? text.length : lineEnd)
+  const open = before.lastIndexOf('[')
+  if (open === -1) return []
+  const close = after.indexOf(']')
+  const items = [
+    ...before.slice(open + 1).split(',').slice(0, -1),
+    ...(close === -1 ? after : after.slice(0, close)).split(',').slice(1),
+  ]
+  return items.map((item) => item.trim().replace(/^(["'])(.*)\1$/, '$2')).filter((item) => item !== '')
 }
 
 /** The keys written under a top-level section. Read from the text, which may not parse right now. */

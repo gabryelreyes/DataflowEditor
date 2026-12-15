@@ -29,7 +29,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   camera:
     produces: { left: image, right: image }
   fusion:
-    requires: { pose_odom: pose, pose_gps: pose }
+    requires: { pose_gps: pose, pose_odom: pose }
     produces: { pose: }`,
     notes: [
       'A node can have several ports of one type. The type decides what a port can be wired to; the name only tells the ports apart.',
@@ -42,13 +42,26 @@ export const HELP_TOPICS: HelpTopic[] = [
     example: `nodes:
   camera: { produces: { image: image } }
   settings: { produces: { config: config } }
-  detector: { requires: { image: image, config: config } }
+  detector: { requires: { config: config, image: image } }
 wires:
   detector.image: camera.image # input: output`,
     notes: [
       'A wire is written `input: output`, each side as `node.port`. It joins two ports of the same type, whatever their names.',
       'An input takes exactly one output. An output can feed any number of inputs.',
       'An input without a wire is open: the canvas suggests every output of its type.',
+    ],
+  },
+  {
+    tab: 'Groups',
+    example: `nodes:
+  camera: { produces: { frame: image } }
+  detector: { requires: { frame: image } }
+groups:
+  vision: [camera, detector]`,
+    notes: [
+      'A group is a frame around nodes that moves as one. It changes nothing about the nodes or the wires.',
+      'A node is in one group at most. A group cannot have the name of a node.',
+      'In `layout`, a group has a position on the canvas and its nodes have positions inside the group.',
     ],
   },
   {
@@ -96,16 +109,17 @@ wires:
   {
     tab: 'Keys',
     notes: [
-      'Suggestions appear while you type: section and key names, known types for ports, and under `wires` the open inputs and the outputs that fit each of them.',
+      'Suggestions appear while you type: section and key names, known types for ports, under `wires` the open inputs and the outputs that fit each of them, and in a group the nodes that are in none.',
     ],
     keys: [
       ['Tab', 'Indent the line or selection; pick a suggestion'],
       ['Shift+Tab', 'Outdent'],
       ['Esc, then Tab', 'Move the focus out of the editor'],
       ['Ctrl+Space', 'Show suggestions'],
-      ['Shift+Alt+F', 'Format the spec'],
+      ['Shift+Alt+F', 'Format the spec: tidy the spacing, sort the ports of each node'],
       ['Ctrl+S', 'Save to a file'],
-      ['Ctrl+Z', 'Undo, including changes made on the canvas'],
+      ['Ctrl+Z', 'Undo, also on the canvas and including changes made there'],
+      ['Ctrl+Shift+Z', 'Redo'],
       ['Ctrl+F', 'Find and replace'],
     ],
   },

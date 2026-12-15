@@ -26,10 +26,38 @@ const scene = (overrides: Partial<Scene> = {}): Scene => ({
   title: 'robot',
   nodes: [node('odometry', 0, 0, 'out'), node('planner', 300, 40, 'in')],
   wires: [{ from: { x: 185.5, y: 50 }, to: { x: 294.5, y: 90 }, color: '#ba68c8', kind: 'confirmed' }],
+  frames: [],
   ...overrides,
 })
 
+/** The frame of a group around the first node. */
+const frames: Scene['frames'] = [
+  {
+    box: { x: -16, y: -46, width: 212, height: 132 },
+    titleBottom: -16,
+    name: { x: -4, y: -39, width: 84, height: 16, text: 'sensors & co' },
+  },
+]
+
 describe('renderSvg', () => {
+  it('draws the frames of groups under everything else, with their title', () => {
+    const { svg } = renderSvg(scene({ frames }))
+    expect(svg).toContain('>sensors &amp; co</text>')
+    expect(svg.indexOf('sensors &amp; co')).toBeLessThan(svg.indexOf('>odometry<'))
+    expect(svg.indexOf('sensors &amp; co')).toBeLessThan(svg.indexOf('<path d="M185.5,50'))
+    // The border runs inside the box, as on the canvas, over a fill that lets the background through.
+    expect(svg).toMatch(/<rect x="-15.5" y="-45.5" width="211" height="131"[^>]*fill-opacity="[\d.]+"[^>]*stroke=/)
+  })
+
+  it('sizes the image to include the frames', () => {
+    // The frame spans -16..196 by -46..86, the nodes 0..480 by 0..110, and the margin is 24.
+    expect(renderSvg(scene({ frames })).svg).toContain('viewBox="-40 -70 544 204"')
+  })
+
+  it('draws a diagram without groups as before', () => {
+    expect(renderSvg(scene()).svg).not.toContain('fill-opacity')
+  })
+
   it('sizes the image to the diagram plus a margin', () => {
     const { svg, width, height } = renderSvg(scene())
     // The nodes span 0..480 by 0..110 and the margin is 24.
@@ -109,7 +137,7 @@ describe('renderSvg', () => {
   })
 
   it('renders an empty scene as a small blank image', () => {
-    const { width, height } = renderSvg({ title: '', nodes: [], wires: [] })
+    const { width, height } = renderSvg({ title: '', nodes: [], wires: [], frames: [] })
     expect([width, height]).toEqual([48, 48])
   })
 })

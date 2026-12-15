@@ -5,11 +5,12 @@ import {
   useUpdateNodeInternals,
   type NodeProps,
 } from '@xyflow/react'
-import { useEffect, type CSSProperties } from 'react'
+import { useContext, useEffect, type CSSProperties } from 'react'
 import { FALLBACK_COLOR } from '../core/colors'
-import { candidatesFor, findPort, inputKey, type Graph, type Port } from '../core/model'
-import { useGraph } from '../graph-context'
+import { candidatesFor, findPort, inputKey, wiredInputs, type Graph, type Port } from '../core/model'
+import { HighlightContext, useGraph } from '../graph-context'
 import { handlePort, inHandle, outHandle } from '../handles'
+import { EditableName } from './EditableName'
 
 /** The port a wire is being dragged from. */
 interface DragOrigin {
@@ -37,8 +38,8 @@ const portStyle = (graph: Graph, type: string) =>
   ({ '--port-color': graph.types.get(type)?.color ?? FALLBACK_COLOR }) as CSSProperties
 
 /** The name of a port, and its type next to it when the two differ. */
-function PortLabel({ port }: { port: Port }) {
-  const name = <span className="port__label">{port.name}</span>
+function PortLabel({ port, onRename }: { port: Port; onRename?: (name: string) => void }) {
+  const name = <EditableName className="port__label" value={port.name} onRename={onRename} />
   return port.name === port.type ? name : (
     <>
       {name}
@@ -48,7 +49,8 @@ function PortLabel({ port }: { port: Port }) {
 }
 
 export function PortNode({ id, selected }: NodeProps) {
-  const { graph, focusType } = useGraph()
+  const { graph, focusType, readOnly, remove, renameNode, renamePort } = useGraph()
+  const highlight = useContext(HighlightContext)
   const def = graph.nodes.get(id)
 
   // A string, so nodes re-render when a drag starts or ends, not on every pointer move.
@@ -79,12 +81,40 @@ export function PortNode({ id, selected }: NodeProps) {
     return { port, connected, candidates }
   })
   const openCount = inputs.filter((input) => !input.connected).length
+  // Only looked up for the selected node, which is the one that offers to drop them.
+  const wired = selected && !readOnly ? wiredInputs(graph, id) : []
   const dim = (type: string) => (focusType && focusType !== type ? ' is-dimmed' : '')
 
+  // While nodes are selected: nodes they have no wire to fade, and on the nodes
+  // they do have one to, the ports at the end of those wires stand out.
+  const faded = highlight !== null && !highlight.nodes.has(id)
+  const related = highlight !== null && !faded && !selected
+  const link = (ports: ReadonlySet<string> | undefined, port: Port) => {
+    if (!ports || faded) return ''
+    if (ports.has(inputKey(id, port.name))) return ' is-linked'
+    return related ? ' is-unlinked' : ''
+  }
+
   return (
-    <div className={`pnode${selected ? ' is-selected' : ''}`}>
+    <div
+      className={`pnode${selected ? ' is-selected' : ''}${faded ? ' is-faded' : ''}${related ? ' is-related' : ''}`}
+    >
+      {wired.length > 0 && (
+        <button
+          type="button"
+          className="pnode__action wire-label wire-label--action nodrag nopan"
+          title="Remove every wire from and to this node"
+          onClick={() => remove({ nodes: [], inputs: wired })}
+        >
+          ✕ Disconnect all
+        </button>
+      )}
       <header className="pnode__title">
-        <span className="pnode__name">{id}</span>
+        <EditableName
+          className="pnode__name"
+          value={id}
+          onRename={readOnly ? undefined : (name) => renameNode(id, name)}
+        />
         {openCount > 0 && (
           <span
             className="pnode__badge"
@@ -103,11 +133,16 @@ export function PortNode({ id, selected }: NodeProps) {
               return (
                 <li
                   key={port.name}
-                  className={`port port--in port--${state}${dim(port.type)}${dragClass(origin, id, 'target', port)}`}
+                  className={`port port--in port--${state}${dim(port.type)}${link(highlight?.inputs, port)}${dragClass(origin, id, 'target', port)}`}
                   style={portStyle(graph, port.type)}
                 >
                   <Handle type="target" position={Position.Left} id={inHandle(port.name)} />
-                  <PortLabel port={port} />
+                  <PortLabel
+                    port={port}
+                    onRename={
+                      readOnly ? undefined : (name) => renamePort({ node: id, port: port.name }, 'requires', name)
+                    }
+                  />
                   {state === 'open' && (
                     <span className="port__tag port__tag--open">
                       {candidates === 1 ? 'confirm' : `${candidates} options`}
@@ -125,10 +160,15 @@ export function PortNode({ id, selected }: NodeProps) {
             {def.produces.map((port) => (
               <li
                 key={port.name}
-                className={`port port--out port--connected${dim(port.type)}${dragClass(origin, id, 'source', port)}`}
+                className={`port port--out port--connected${dim(port.type)}${link(highlight?.outputs, port)}${dragClass(origin, id, 'source', port)}`}
                 style={portStyle(graph, port.type)}
               >
-                <PortLabel port={port} />
+                <PortLabel
+                  port={port}
+                  onRename={
+                    readOnly ? undefined : (name) => renamePort({ node: id, port: port.name }, 'produces', name)
+                  }
+                />
                 <Handle type="source" position={Position.Right} id={outHandle(port.name)} />
               </li>
             ))}

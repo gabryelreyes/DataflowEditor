@@ -34,7 +34,15 @@ export interface Graph {
    * An input takes exactly one output; an output can feed any number of inputs.
    */
   sources: Map<string, PortRef>
-  /** Saved node positions. Empty means the layout is fully automatic. */
+  /**
+   * Groups in spec order, each with its nodes in the order it lists them. A
+   * node is in one group at most; a group is never named like a node.
+   */
+  groups: Map<string, string[]>
+  /**
+   * Saved node positions, on the canvas: a grouped node's is already worked
+   * out from its group's. Empty means the layout is fully automatic.
+   */
   positions: Map<string, XY>
 }
 
@@ -74,8 +82,16 @@ export const emptyGraph = (): Graph => ({
   types: new Map(),
   nodes: new Map(),
   sources: new Map(),
+  groups: new Map(),
   positions: new Map(),
 })
+
+/** The group each grouped node is in. */
+export function groupOf(graph: Pick<Graph, 'groups'>): Map<string, string> {
+  const result = new Map<string, string>()
+  for (const [group, nodes] of graph.groups) for (const node of nodes) result.set(node, group)
+  return result
+}
 
 /** Outputs that could feed an input of `type` on `node`: every output of that type on another node. */
 export function candidatesFor(graph: Graph, node: string, type: string): PortRef[] {
@@ -106,6 +122,48 @@ export function deriveWires(graph: Graph): Wire[] {
   return wires
 }
 
+/** The inputs whose wire starts or ends at `node`: what to disconnect to leave the node without any wire. */
+export function wiredInputs(graph: Graph, node: string): PortRef[] {
+  const inputs: PortRef[] = []
+  for (const [name, def] of graph.nodes) {
+    for (const input of def.requires) {
+      const source = graph.sources.get(inputKey(name, input.name))
+      if (source && (name === node || source.node === node)) inputs.push({ node: name, port: input.name })
+    }
+  }
+  return inputs
+}
+
+/** What stands out while nodes are selected. */
+export interface Highlight {
+  /** The selected nodes and the nodes at the other end of their wires. */
+  nodes: ReadonlySet<string>
+  /** Ports those wires end at, on either node, keyed by `inputKey(node, port)`. */
+  inputs: ReadonlySet<string>
+  outputs: ReadonlySet<string>
+  /** Ids of the wires from or to a selected node, suggestions included. */
+  wires: ReadonlySet<string>
+}
+
+/** The wires of the selected nodes and what they lead to. Null when nothing is selected. */
+export function highlightFor(wires: readonly Wire[], selected: ReadonlySet<string>): Highlight | null {
+  if (selected.size === 0) return null
+  const highlight = {
+    nodes: new Set(selected),
+    inputs: new Set<string>(),
+    outputs: new Set<string>(),
+    wires: new Set<string>(),
+  }
+  for (const wire of wires) {
+    if (!selected.has(wire.from.node) && !selected.has(wire.to.node)) continue
+    highlight.wires.add(wire.id)
+    highlight.nodes.add(wire.from.node).add(wire.to.node)
+    highlight.outputs.add(inputKey(wire.from.node, wire.from.port))
+    highlight.inputs.add(inputKey(wire.to.node, wire.to.port))
+  }
+  return highlight
+}
+
 /**
  * Every type-compatible output/input pair, confirmed or not. The layout
  * uses these so that confirming or removing a wire never moves the nodes.
@@ -122,7 +180,10 @@ export function possibleWires(graph: Graph): WireRef[] {
   return wires
 }
 
-/** Changes only when nodes or their ports change, i.e. when a new layout is warranted. */
+/** Changes only when nodes, their ports, or who is grouped with whom change, i.e. when a new layout is warranted. */
 export function layoutSignature(graph: Graph): string {
-  return JSON.stringify([...graph.nodes].map(([name, def]) => [name, def.requires, def.produces]))
+  return JSON.stringify([
+    [...graph.nodes].map(([name, def]) => [name, def.requires, def.produces]),
+    [...graph.groups.values()],
+  ])
 }

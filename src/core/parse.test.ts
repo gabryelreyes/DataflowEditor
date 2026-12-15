@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deriveWires, inputKey, layoutSignature, possibleWires, refText } from './model'
+import { deriveWires, groupOf, inputKey, layoutSignature, possibleWires, refText } from './model'
 import { parseSpec } from './parse'
 
 const SPEC = `
@@ -196,7 +196,7 @@ wires:
       '`produces` must be a mapping of `name: type`.',
       'A port is written `name: type`.',
       '`wires` must be a mapping of `input: output`.',
-      'Unknown section. Expected `types`, `nodes`, `wires` or `layout`.',
+      'Unknown section. Expected `types`, `nodes`, `wires`, `groups` or `layout`.',
     ])
     expect([...graphOf(text).nodes.keys()]).toEqual(['a', 'b', 'c', 'd'])
   })
@@ -270,5 +270,87 @@ describe('wires', () => {
     expect(layoutSignature(graphOf(SPEC.replace('pose_gps: pose', 'pose_b: pose')))).not.toBe(base)
     expect(layoutSignature(graphOf(SPEC.replace('left_img: image', 'left_img: pose')))).not.toBe(base)
     expect(layoutSignature(graphOf(withWire('fusion.pose_gps: gps.pose')))).toBe(base)
+  })
+})
+
+describe('groups', () => {
+  const NODES = 'nodes:\n  a: { produces: { t: t } }\n  b: { requires: { t: t } }\n  c: { requires: { t: t } }\n'
+  const messages = (text: string) =>
+    parseSpec(text)
+      .diagnostics.filter((d) => d.severity === 'error')
+      .map((d) => d.message)
+
+  it('reads groups in order', () => {
+    const graph = parseSpec(`${NODES}groups:\n  g: [b, a]\n  empty: []\n  h:\n    - c\n`).graph!
+    expect([...graph.groups]).toEqual([
+      ['g', ['b', 'a']],
+      ['empty', []],
+      ['h', ['c']],
+    ])
+    expect([...groupOf(graph)]).toEqual([
+      ['b', 'g'],
+      ['a', 'g'],
+      ['c', 'h'],
+    ])
+  })
+
+  it('takes a group without a value as empty', () => {
+    expect([...parseSpec(`${NODES}groups:\n  g:\n`).graph!.groups]).toEqual([['g', []]])
+    expect(messages(`${NODES}groups:\n  g:\n`)).toEqual([])
+  })
+
+  it('has no groups without the section, and layout is read as before', () => {
+    const graph = parseSpec(`${NODES}layout:\n  a: { x: 5, y: 6 }\n`).graph!
+    expect(graph.groups.size).toBe(0)
+    expect(graph.positions.get('a')).toEqual({ x: 5, y: 6 })
+  })
+
+  it('reads a grouped position as an offset from its group', () => {
+    const graph = parseSpec(
+      `${NODES}groups:\n  g: [a, b]\nlayout:\n  g: { x: 100, y: 50 }\n  a: { x: 0, y: 0 }\n  b: { x: 30, y: -20 }\n  c: { x: 7, y: 8 }\n`,
+    ).graph!
+    expect([...graph.positions]).toEqual([
+      ['a', { x: 100, y: 50 }],
+      ['b', { x: 130, y: 30 }],
+      ['c', { x: 7, y: 8 }],
+    ])
+  })
+
+  it('takes a group without a position as { x: 0, y: 0 }, and a group position alone places nothing', () => {
+    expect(parseSpec(`${NODES}groups:\n  g: [a]\nlayout:\n  a: { x: 3, y: 4 }\n`).graph!.positions.get('a')).toEqual({ x: 3, y: 4 })
+    expect(parseSpec(`${NODES}groups:\n  g: [a]\nlayout:\n  g: { x: 3, y: 4 }\n`).graph!.positions.size).toBe(0)
+  })
+
+  it('reports what is wrong with a group and uses the rest', () => {
+    const text = `${NODES}groups:\n  g: [a, nobody, a]\n  h: [a, b]\n  c: [b]\n  bad: 5\n`
+    expect(messages(text)).toEqual([
+      '`nobody` is not a node.',
+      '`a` is already in group `g`.',
+      '`a` is already in group `g`.',
+      '`c` is also a node. A group needs a name of its own.',
+      'A group is a list of node names, such as `[a, b]`.',
+    ])
+    // A group that is wrong as a whole (its name, or not a list) is left out.
+    expect([...parseSpec(text).graph!.groups]).toEqual([
+      ['g', ['a']],
+      ['h', ['b']],
+    ])
+  })
+
+  it('does not read a position for a group that is named like a node as a group position', () => {
+    const graph = parseSpec(`${NODES}groups:\n  c: [a]\nlayout:\n  c: { x: 9, y: 9 }\n  a: { x: 1, y: 1 }\n`).graph!
+    expect([...graph.positions]).toEqual([
+      ['c', { x: 9, y: 9 }],
+      ['a', { x: 1, y: 1 }],
+    ])
+  })
+
+  it('rejects a groups section that is not a mapping', () => {
+    expect(messages(`${NODES}groups: [a]\n`)).toEqual(['`groups` must be a mapping of group names.'])
+    expect(parseSpec(`${NODES}groups: [a]\n`).graph).not.toBeNull()
+  })
+
+  it('wants plain names for groups', () => {
+    expect(messages(`${NODES}groups:\n  [x]: [a]\n`)).toEqual(['A group name must be plain text.'])
   })
 })

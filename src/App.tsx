@@ -4,13 +4,34 @@ import { Canvas } from './components/Canvas'
 import type { CodeEditorHandle } from './components/CodeEditor'
 import { SplitPane } from './components/SplitPane'
 import { TextPane } from './components/TextPane'
-import { clearLayout, clearSource, deleteSelection, setSource, writeLayout, type Selection } from './core/edit'
+import {
+  clearLayout,
+  clearSource,
+  deleteSelection,
+  renameNode as renameNodeIn,
+  renamePort as renamePortIn,
+  setSource,
+  writeLayout,
+  type PortSide,
+  type Selection,
+} from './core/edit'
 import { formatSpec } from './core/format'
-import type { PortRef, WireRef, XY } from './core/model'
+import {
+  groupNodes as groupNodesIn,
+  joinGroup as joinGroupIn,
+  leaveGroup as leaveGroupIn,
+  renameGroup as renameGroupIn,
+  ungroup as ungroupIn,
+} from './core/group-edit'
+import { findPort, type PortRef, type WireRef, type XY } from './core/model'
 import type { Diagnostic } from './core/parse'
 import { exportImage, type ImageFormat } from './export/export'
 import { GraphContext, type GraphContextValue } from './graph-context'
 import { useDocument } from './useDocument'
+
+/** True for anything the user types text into, which then has an undo of its own. */
+const isTextField = (target: EventTarget | null) =>
+  target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select'))
 
 export function App() {
   const flow = useReactFlow()
@@ -29,6 +50,9 @@ export function App() {
   } = useDocument()
   const [focusType, setFocusType] = useState<string | null>(null)
   const [showText, setShowText] = useState(true)
+  const [showLegend, setShowLegend] = useState(true)
+  // Kept here, so the panel stays minimized when another document is opened.
+  const [panelMinimized, setPanelMinimized] = useState(false)
   const editor = useRef<CodeEditorHandle>(null)
 
   const connect = useCallback(
@@ -39,6 +63,39 @@ export function App() {
   const remove = useCallback(
     (selection: Selection) => edit((text) => deleteSelection(text, selection)),
     [edit],
+  )
+  const renameNode = useCallback(
+    (from: string, to: string) => {
+      if (to.includes('.')) showNotice('A node name cannot contain a dot.')
+      else if (state.graph.nodes.has(to)) showNotice(`There is already a node named "${to}".`)
+      else if (state.graph.groups.has(to)) showNotice(`"${to}" is the name of a group.`)
+      else edit((text) => renameNodeIn(text, from, to))
+    },
+    [edit, showNotice, state.graph],
+  )
+  const renamePort = useCallback(
+    (port: PortRef, side: PortSide, to: string) => {
+      if (findPort(state.graph, { node: port.node, port: to }, side)) {
+        showNotice(`"${port.node}" already has an ${side === 'requires' ? 'input' : 'output'} named "${to}".`)
+      } else edit((text) => renamePortIn(text, port, side, to))
+    },
+    [edit, showNotice, state.graph],
+  )
+  const groupNodes = useCallback((nodes: string[]) => edit((text) => groupNodesIn(text, nodes)), [edit])
+  const leaveGroup = useCallback((nodes: string[]) => edit((text) => leaveGroupIn(text, nodes)), [edit])
+  const joinGroup = useCallback(
+    (group: string, nodes: string[], positions: Map<string, XY>) =>
+      edit((text) => joinGroupIn(text, group, nodes, positions)),
+    [edit],
+  )
+  const ungroup = useCallback((group: string) => edit((text) => ungroupIn(text, group)), [edit])
+  const renameGroup = useCallback(
+    (from: string, to: string) => {
+      if (state.graph.groups.has(to)) showNotice(`There is already a group named "${to}".`)
+      else if (state.graph.nodes.has(to)) showNotice(`"${to}" is the name of a node.`)
+      else edit((text) => renameGroupIn(text, from, to))
+    },
+    [edit, showNotice, state.graph],
   )
   const savePositions = useCallback(
     (positions: Map<string, XY>) => edit((text) => writeLayout(text, positions)),
@@ -51,8 +108,37 @@ export function App() {
   )
 
   const graph = useMemo<GraphContextValue>(
-    () => ({ graph: state.graph, focusType, setFocusType, connect, disconnect, remove }),
-    [state.graph, focusType, connect, disconnect, remove],
+    () => ({
+      graph: state.graph,
+      focusType,
+      setFocusType,
+      connect,
+      disconnect,
+      remove,
+      readOnly: !state.valid,
+      renameNode,
+      renamePort,
+      groupNodes,
+      leaveGroup,
+      joinGroup,
+      ungroup,
+      renameGroup,
+    }),
+    [
+      state.graph,
+      state.valid,
+      focusType,
+      connect,
+      disconnect,
+      remove,
+      renameNode,
+      renamePort,
+      groupNodes,
+      leaveGroup,
+      joinGroup,
+      ungroup,
+      renameGroup,
+    ],
   )
 
   const openDiagnostic = useCallback(
@@ -84,9 +170,17 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      if (!event.ctrlKey && !event.metaKey) return
+      const key = event.key.toLowerCase()
+      if (key === 's') {
         event.preventDefault()
         void save()
+      } else if ((key === 'z' || key === 'y') && !isTextField(event.target)) {
+        // The history is the text editor's. It answers these keys itself while
+        // it has the focus; anywhere else, such as on the canvas, they are passed on.
+        event.preventDefault()
+        if (key === 'y' || event.shiftKey) editor.current?.redo()
+        else editor.current?.undo()
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -159,6 +253,15 @@ export function App() {
             <span className="toolbar__sep" />
             <button
               type="button"
+              className={`btn btn--ghost${showLegend ? ' is-on' : ''}`}
+              aria-pressed={showLegend}
+              title="Show or hide the list of types on the canvas"
+              onClick={() => setShowLegend((visible) => !visible)}
+            >
+              Legend
+            </button>
+            <button
+              type="button"
               className={`btn btn--ghost${showText ? ' is-on' : ''}`}
               aria-pressed={showText}
               onClick={() => setShowText((visible) => !visible)}
@@ -188,12 +291,15 @@ export function App() {
               onFormat={format}
               diagnostics={state.diagnostics}
               onOpenDiagnostic={openDiagnostic}
+              panelMinimized={panelMinimized}
+              onMinimizePanel={setPanelMinimized}
             />
           }
           right={
             <Canvas
               key={state.revision}
               readOnly={!state.valid}
+              showLegend={showLegend}
               onSavePositions={savePositions}
               onClearLayout={discardLayout}
             />

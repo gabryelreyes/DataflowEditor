@@ -269,6 +269,16 @@ button {
   max-height: 48vh;
 }
 
+/* Only the header is left: the counts on the Problems tab still show what is wrong. */
+.problems.is-minimized {
+  height: auto;
+  overflow: hidden;
+}
+
+.problems.is-minimized .pane-header {
+  border-bottom: 0;
+}
+
 .tabs {
   gap: 2px;
   padding: 0 6px;
@@ -293,6 +303,23 @@ button {
 
 .tab:hover {
   color: var(--text-muted);
+}
+
+.tabs__toggle {
+  margin-left: auto;
+  width: 24px;
+  height: 22px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-faint);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tabs__toggle:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .tab.is-active {
@@ -521,6 +548,7 @@ button {
 /* ---------- nodes ---------- */
 
 .pnode {
+  position: relative;
   min-width: 172px;
   background: var(--node-bg);
   border: 1px solid var(--border-strong);
@@ -531,7 +559,8 @@ button {
   color: var(--text);
   transition:
     border-color 0.12s,
-    box-shadow 0.12s;
+    box-shadow 0.12s,
+    opacity 0.15s;
 }
 
 .pnode:hover {
@@ -543,6 +572,23 @@ button {
   box-shadow:
     0 0 0 1px var(--accent),
     0 8px 26px rgba(0, 0, 0, 0.5);
+}
+
+/* Sits just above the selected node, like the label of a selected wire. */
+.pnode__action {
+  bottom: calc(100% + 9px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* While nodes are selected: nodes without a wire to them step back… */
+.pnode.is-faded {
+  opacity: 0.28;
+}
+
+/* …and the ones at the other end of a wire are marked. */
+.pnode.is-related {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border-strong));
 }
 
 .pnode__title {
@@ -560,6 +606,22 @@ button {
 .pnode__name {
   font-weight: 600;
   letter-spacing: 0.01em;
+}
+
+/* A node or port name while it is being changed. */
+.rename {
+  box-sizing: content-box;
+  min-width: 3ch;
+  height: 18px;
+  margin: -1px -4px;
+  padding: 0 3px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  outline: 0;
+  background: #11131a;
+  color: var(--text);
+  font: inherit;
+  letter-spacing: inherit;
 }
 
 .pnode__badge {
@@ -687,6 +749,22 @@ button {
   opacity: 0.3;
 }
 
+/* A port at the end of a wire of the selected node. */
+.port.is-linked .port__label {
+  color: #fff;
+}
+
+.port.is-linked .react-flow__handle {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--port-color) 45%, transparent),
+    0 0 9px var(--port-color);
+}
+
+/* The other ports of a node the selected node has a wire to. */
+.port.is-unlinked {
+  opacity: 0.4;
+}
+
 @keyframes port-pulse {
   50% {
     box-shadow: 0 0 0 7px color-mix(in srgb, var(--port-color) 18%, transparent);
@@ -732,6 +810,15 @@ button {
 
 .wire.is-dimmed {
   opacity: 0.1;
+}
+
+/* A wire of the selected node. */
+.wire.is-linked .react-flow__edge-path {
+  stroke-width: 2.8;
+}
+
+.wire--suggestion.is-linked .react-flow__edge-path {
+  opacity: 0.85;
 }
 
 .drag-wire {
@@ -780,7 +867,76 @@ button {
   color: var(--danger);
 }
 
+/* ---------- groups ---------- */
+
+/* Only the title of a frame takes the pointer: what is inside is reached through it. */
+.canvas .react-flow__node-frame {
+  pointer-events: none !important;
+}
+
+.gframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.028);
+  transition:
+    border-color 0.12s,
+    box-shadow 0.12s;
+}
+
+.gframe.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.gframe__title {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 10px 10px 0 0;
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  cursor: grab;
+  pointer-events: all;
+}
+
+.gframe__title:hover,
+.gframe.is-selected .gframe__title {
+  color: var(--text);
+}
+
+.gframe__name {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+/* Sits just above the selected frame, like the one of a selected node. */
+.gframe__action {
+  bottom: calc(100% + 9px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* In the overview a frame is an outline, so that its nodes show inside it. */
+.canvas .react-flow__minimap-node.minimap-frame {
+  fill: none;
+  stroke: #6b7385;
+  stroke-width: 3;
+}
+
 /* ---------- canvas panels ---------- */
+
+/* The buttons in the corner of the canvas. */
+.actions {
+  display: flex;
+  gap: 8px;
+}
 
 .banner {
   max-width: 60%;

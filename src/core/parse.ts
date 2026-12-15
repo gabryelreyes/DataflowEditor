@@ -1,4 +1,4 @@
-import { isMap, LineCounter, parseDocument } from 'yaml'
+import { isMap, isSeq, LineCounter, parseDocument } from 'yaml'
 import { autoColor, isHexColor } from './colors'
 import {
   candidatesFor,
@@ -32,7 +32,7 @@ export interface ParseResult {
   diagnostics: Diagnostic[]
 }
 
-const SECTIONS = ['types', 'nodes', 'wires', 'layout']
+const SECTIONS = ['types', 'nodes', 'wires', 'groups', 'layout']
 const MAX_SYNTAX_ERRORS = 3
 
 /**
@@ -83,7 +83,7 @@ export function parseSpec(text: string): ParseResult {
   const sections = new Map<string, unknown>()
   for (const entry of entriesOf(root)) {
     if (entry.name !== null && SECTIONS.includes(entry.name)) sections.set(entry.name, entry.value)
-    else report('warning', 'Unknown section. Expected `types`, `nodes`, `wires` or `layout`.', entry.keyNode)
+    else report('warning', 'Unknown section. Expected `types`, `nodes`, `wires`, `groups` or `layout`.', entry.keyNode)
   }
 
   // --- types: optional, only needed to pick a colour -------------------------
@@ -243,16 +243,68 @@ export function parseSpec(text: string): ParseResult {
     }
   }
 
+  // --- groups: frames around nodes ---------------------------------------------
+  // What is wrong is reported and left out, so that one bad line does not take
+  // the other groups, or the canvas, with it.
+  /** The group each node is in so far. */
+  const grouped = new Map<string, string>()
+
+  const groups = sections.get('groups')
+  if (isMap(groups)) {
+    for (const entry of entriesOf(groups)) {
+      const group = entry.name
+      if (group === null) {
+        report('error', 'A group name must be plain text.', entry.keyNode)
+        continue
+      }
+      // Groups and nodes share the keys of `layout`.
+      if (graph.nodes.has(group)) {
+        report('error', `\`${group}\` is also a node. A group needs a name of its own.`, entry.keyNode, { node: group })
+        continue
+      }
+      if (!isNullish(entry.value) && !isSeq(entry.value)) {
+        report('error', 'A group is a list of node names, such as `[a, b]`.', entry.value)
+        continue
+      }
+      const members: string[] = []
+      graph.groups.set(group, members)
+      for (const item of isSeq(entry.value) ? entry.value.items : []) {
+        const node = nameOf(item)
+        const taken = node === null ? undefined : grouped.get(node)
+        if (node === null || !graph.nodes.has(node)) {
+          report('error', node === null ? 'A group lists node names.' : `\`${node}\` is not a node.`, item)
+        } else if (taken !== undefined) {
+          report('error', `\`${node}\` is already in group \`${taken}\`.`, item, { node })
+        } else {
+          members.push(node)
+          grouped.set(node, group)
+        }
+      }
+    }
+  } else if (!isNullish(groups)) {
+    report('error', '`groups` must be a mapping of group names.', groups)
+  }
+
   // --- layout: written by the editor ----------------------------------------
+  // A group's position is where it is on the canvas; the position of a node in
+  // a group is its offset from there.
   const layout = sections.get('layout')
   if (isMap(layout)) {
+    const groupAt = new Map<string, { x: number; y: number }>()
+    const written = new Map<string, { x: number; y: number }>()
     for (const entry of entriesOf(layout)) {
       const position = readPosition(entry.value)
       if (entry.name === null || position === null) {
         report('warning', 'Expected a position such as `{ x: 0, y: 40 }`.', entry.value ?? entry.keyNode)
+      } else if (graph.groups.has(entry.name)) {
+        groupAt.set(entry.name, position)
       } else if (graph.nodes.has(entry.name)) {
-        graph.positions.set(entry.name, position)
+        written.set(entry.name, position)
       }
+    }
+    for (const [node, position] of written) {
+      const origin = groupAt.get(grouped.get(node) ?? '') ?? { x: 0, y: 0 }
+      graph.positions.set(node, { x: origin.x + position.x, y: origin.y + position.y })
     }
   } else if (!isNullish(layout)) {
     report('warning', '`layout` must be a mapping of node positions.', layout)

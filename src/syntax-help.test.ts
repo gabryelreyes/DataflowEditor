@@ -44,8 +44,8 @@ describe('built-in documents', () => {
   it('the sample has a node with two inputs of one type, both wired', () => {
     const graph = parseSpec(SAMPLE_YAML).graph!
     expect(graph.nodes.get('fusion')?.requires).toEqual([
-      { name: 'pose_odom', type: 'pose' },
       { name: 'pose_gps', type: 'pose' },
+      { name: 'pose_odom', type: 'pose' },
     ])
     expect(graph.sources.get('fusion\npose_odom')).toEqual({ node: 'odometry', port: 'pose' })
     expect(graph.sources.get('fusion\npose_gps')).toEqual({ node: 'gps_localizer', port: 'pose' })
@@ -58,5 +58,15 @@ describe('built-in documents', () => {
       ['`planner` has no source for `pose`.', 'Candidates: odometry.pose, gps_localizer.pose, fusion.pose'],
       ['`logger` has no source for `diagnostics`.', 'No node produces this type.'],
     ])
+  })
+
+  it('has a topic on groups whose example groups two nodes', () => {
+    const { graph } = exampleOf('Groups')
+    expect([...graph!.groups]).toEqual([['vision', ['camera', 'detector']]])
+  })
+
+  it('the sample has a group', () => {
+    expect(parseSpec(SAMPLE_YAML).graph!.groups.get('sensors')).toEqual(['imu', 'gps', 'wheel_encoder'])
+    expect(errorsOf(SAMPLE_YAML)).toEqual([])
   })
 })

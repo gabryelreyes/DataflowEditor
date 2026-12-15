@@ -52,11 +52,20 @@ export interface SceneWire {
   kind: 'confirmed' | 'suggestion'
 }
 
+/** The frame of a group, behind its nodes. */
+export interface SceneFrame {
+  box: Box
+  /** Where the title bar ends. */
+  titleBottom: number
+  name: SceneText
+}
+
 /** Everything in the picture, in canvas coordinates. */
 export interface Scene {
   title: string
   nodes: SceneNode[]
   wires: SceneWire[]
+  frames: SceneFrame[]
 }
 
 export interface RenderedSvg {
@@ -71,6 +80,8 @@ const NODE_FILL = '#252a34'
 const NODE_HEAD = '#303746'
 const NODE_BORDER = '#3b4252'
 const NODE_RADIUS = 7
+const FRAME_RADIUS = 11
+const FRAME_LINE = '#2b303b'
 const TEXT = '#d9dde5'
 const LABEL = '#c3c9d6'
 const MUTED = '#8f97a8'
@@ -88,12 +99,17 @@ export function renderSvg(scene: Scene): RenderedSvg {
   const suggestions = scene.wires.filter((wire) => wire.kind === 'suggestion')
   const confirmed = scene.wires.filter((wire) => wire.kind === 'confirmed')
 
-  // Same stacking as the canvas: suggestions under the nodes, confirmed wires over them.
+  // Same stacking as the canvas: frames at the back, suggestions under the nodes, confirmed wires over them.
+  const frames =
+    scene.frames.length === 0
+      ? []
+      : [`<g font-family="${FONT_MONO}" font-size="12">`, ...scene.frames.map(drawFrame), `</g>`]
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${view.width}" height="${view.height}" ` +
       `viewBox="${view.x} ${view.y} ${view.width} ${view.height}" role="img">`,
     `<title>${escapeXml(scene.title)}</title>`,
     `<rect x="${view.x}" y="${view.y}" width="${view.width}" height="${view.height}" fill="${BACKGROUND}"/>`,
+    ...frames,
     `<g fill="none" stroke-width="2" stroke-linecap="round">`,
     ...suggestions.map(drawWire),
     `</g>`,
@@ -116,6 +132,24 @@ function drawWire(wire: SceneWire): string {
   const [p0, p1, p2, p3] = bezier(wire)
   const d = `M${n(p0.x)},${n(p0.y)} C${n(p1.x)},${n(p1.y)} ${n(p2.x)},${n(p2.y)} ${n(p3.x)},${n(p3.y)}`
   return `<path d="${d}" stroke="${escapeXml(wire.color)}"${dashed}/>`
+}
+
+/** A frame as on the canvas: a faint panel with a title bar, through which the background shows. */
+function drawFrame(frame: SceneFrame): string {
+  const { x, y, width, height } = frame.box
+  const right = x + width
+  const r = FRAME_RADIUS - 1
+  const bottom = frame.titleBottom
+  return [
+    `<g>`,
+    `<rect x="${n(x + 0.5)}" y="${n(y + 0.5)}" width="${n(width - 1)}" height="${n(height - 1)}" ` +
+      `rx="${FRAME_RADIUS - 0.5}" fill="#fff" fill-opacity="0.028" stroke="${NODE_BORDER}"/>`,
+    `<path d="M${n(x + 1)},${n(bottom)} V${n(y + 1 + r)} a${r},${r} 0 0 1 ${r},${-r} ` +
+      `H${n(right - 1 - r)} a${r},${r} 0 0 1 ${r},${r} V${n(bottom)} Z" fill="#fff" fill-opacity="0.045"/>`,
+    `<path d="M${n(x + 1)},${n(bottom - 0.5)} H${n(right - 1)}" stroke="${FRAME_LINE}"/>`,
+    drawText(frame.name, 'start', `font-weight="600" fill="${MUTED}"`),
+    `</g>`,
+  ].join('\n')
 }
 
 function drawNode(node: SceneNode): string {
@@ -248,6 +282,10 @@ function viewOf(scene: Scene): Box {
     bottom = Math.max(bottom, y + margin)
   }
 
+  for (const frame of scene.frames) {
+    include(frame.box.x, frame.box.y)
+    include(frame.box.x + frame.box.width, frame.box.y + frame.box.height)
+  }
   for (const node of scene.nodes) {
     include(node.box.x, node.box.y)
     include(node.box.x + node.box.width, node.box.y + node.box.height)
