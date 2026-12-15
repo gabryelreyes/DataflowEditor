@@ -34,7 +34,15 @@ export interface Graph {
    * An input takes exactly one output; an output can feed any number of inputs.
    */
   sources: Map<string, PortRef>
-  /** Saved node positions. Empty means the layout is fully automatic. */
+  /**
+   * Groups in spec order, each with its nodes in the order it lists them. A
+   * node is in one group at most; a group is never named like a node.
+   */
+  groups: Map<string, string[]>
+  /**
+   * Saved node positions, on the canvas: a grouped node's is already worked
+   * out from its group's. Empty means the layout is fully automatic.
+   */
   positions: Map<string, XY>
 }
 
@@ -74,8 +82,16 @@ export const emptyGraph = (): Graph => ({
   types: new Map(),
   nodes: new Map(),
   sources: new Map(),
+  groups: new Map(),
   positions: new Map(),
 })
+
+/** The group each grouped node is in. */
+export function groupOf(graph: Pick<Graph, 'groups'>): Map<string, string> {
+  const result = new Map<string, string>()
+  for (const [group, nodes] of graph.groups) for (const node of nodes) result.set(node, group)
+  return result
+}
 
 /** Outputs that could feed an input of `type` on `node`: every output of that type on another node. */
 export function candidatesFor(graph: Graph, node: string, type: string): PortRef[] {
