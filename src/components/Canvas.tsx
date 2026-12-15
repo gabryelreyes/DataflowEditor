@@ -1,7 +1,9 @@
 import {
   Background,
   BackgroundVariant,
+  ControlButton,
   Controls,
+  getViewportForBounds,
   MiniMap,
   Panel,
   ReactFlow,
@@ -33,6 +35,10 @@ import { DragWire, WireEdge, type WireEdgeType } from './WireEdge'
 
 // Extra room at the bottom keeps the fitted graph clear of the hint bar.
 const FIT_PADDING = { top: '40px', right: '40px', bottom: '70px', left: '40px' } as const
+/** Room between the legend and the nearest node when the diagram is fitted to the canvas. */
+const LEGEND_GAP = 24
+const MIN_ZOOM = 0.2
+const MAX_ZOOM = 2
 
 /** Wait this long after the last change to the ports before laying out again, so typing does not make nodes jump. */
 const LAYOUT_DELAY_MS = 250
@@ -54,6 +60,13 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
   const flow = useReactFlow()
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
   const [selectedWires, setSelectedWires] = useState<ReadonlySet<string>>(new Set())
+  const legend = useRef<HTMLDivElement>(null)
+
+  /** Brings the whole diagram into view, clear of the hint bar and the legend. */
+  const fitDiagram = useCallback(
+    () => void flow.fitView({ padding: fitPadding(flow, legend.current), duration: 300 }),
+    [flow],
+  )
 
   // Bring the canvas nodes in line whenever the spec yields a new graph.
   const [synced, setSynced] = useState<Graph | null>(null)
@@ -211,7 +224,7 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
                 : placeNewNodes(computed, new Set(unplaced), current, sizes, wires),
             )
             if (full) {
-              window.requestAnimationFrame(() => void flow.fitView({ padding: FIT_PADDING, duration: 300 }))
+              window.requestAnimationFrame(fitDiagram)
             }
           },
           (error: unknown) => {
@@ -226,7 +239,7 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
       eager.current ? 0 : LAYOUT_DELAY_MS,
     )
     return () => window.clearTimeout(timer)
-  }, [measured, signature, pinned, layoutRequest, graph, flow, setNodes])
+  }, [measured, signature, pinned, layoutRequest, graph, flow, setNodes, fitDiagram])
 
   const relayout = useCallback(() => {
     eager.current = true
@@ -282,19 +295,30 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
         isValidConnection={isValidConnection}
         connectionLineComponent={DragWire}
         connectionRadius={28}
-        minZoom={0.2}
-        maxZoom={2}
+        minZoom={MIN_ZOOM}
+        maxZoom={MAX_ZOOM}
         deleteKeyCode={['Backspace', 'Delete']}
         nodesConnectable={!readOnly}
         nodesDraggable={!readOnly}
         nodesFocusable={false}
       >
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} />
-        <Controls showInteractive={false} />
+        <Controls showInteractive={false} showFitView={false}>
+          <ControlButton
+            className="react-flow__controls-fitview"
+            title="Fit the diagram in view"
+            aria-label="Fit the diagram in view"
+            onClick={fitDiagram}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden>
+              <path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" strokeWidth="1.8" />
+            </svg>
+          </ControlButton>
+        </Controls>
         <MiniMap pannable zoomable nodeBorderRadius={4} />
 
         {showLegend && graph.types.size > 0 && (
-          <Panel position="top-left" className="legend">
+          <Panel ref={legend} position="top-left" className="legend">
             <h2 className="legend__title">Types</h2>
             <ul className="legend__list" onMouseLeave={() => setFocusType(null)}>
               {[...graph.types].map(([name, def]) => (
@@ -348,6 +372,36 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
       </ReactFlow>
     </HighlightContext.Provider>
   )
+}
+
+/**
+ * Padding that shows the whole diagram. When that would put a node under the
+ * legend, the diagram goes next to the legend or below it instead, whichever
+ * leaves it larger.
+ */
+function fitPadding(flow: ReactFlowInstance, legend: HTMLElement | null): Parameters<typeof getViewportForBounds>[5] {
+  const canvas = legend?.closest('.react-flow')
+  const nodes = flow.getNodes()
+  if (!legend || !canvas || nodes.length === 0) return FIT_PADDING
+
+  const frame = canvas.getBoundingClientRect()
+  const box = legend.getBoundingClientRect()
+  // The legend sits in the top-left corner; this is the corner of it that nodes must stay clear of.
+  const right = Math.ceil(box.right - frame.left + LEGEND_GAP)
+  const bottom = Math.ceil(box.bottom - frame.top + LEGEND_GAP)
+  const bounds = flow.getNodesBounds(nodes)
+  const viewWith = (padding: typeof FIT_PADDING | Record<keyof typeof FIT_PADDING, `${number}px`>) =>
+    getViewportForBounds(bounds, frame.width, frame.height, MIN_ZOOM, MAX_ZOOM, padding)
+
+  const plain = viewWith(FIT_PADDING)
+  const covered = nodes.some(
+    (node) => node.position.x * plain.zoom + plain.x < right && node.position.y * plain.zoom + plain.y < bottom,
+  )
+  if (!covered) return FIT_PADDING
+
+  const beside = { ...FIT_PADDING, left: `${right}px` } as const
+  const below = { ...FIT_PADDING, top: `${bottom}px` } as const
+  return viewWith(beside).zoom >= viewWith(below).zoom ? beside : below
 }
 
 /**

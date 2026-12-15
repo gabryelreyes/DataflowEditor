@@ -60,6 +60,7 @@ Rules:
 | Make room for the text | `▾` at the right of the Problems header minimizes the panel, also while there are problems; the counts stay visible |
 | Highlight one type | Hover it in the Types legend |
 | Hide the Types legend | "Legend" in the toolbar |
+| See the whole diagram | The fit button, bottom left. Nodes are kept out from under the legend |
 | See what a node is wired to | Select it: its wires, the nodes they lead to and the ports they end at stand out, the rest is dimmed |
 | Tidy the text | "Format" (`Shift+Alt+F`): uniform spacing, and the ports of each node in alphabetical order |
 | Undo a canvas change | `Ctrl+Z` in the text editor |
