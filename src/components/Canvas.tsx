@@ -5,6 +5,7 @@ import {
   Controls,
   getViewportForBounds,
   MiniMap,
+  NodeChangeset,
   Panel,
   ReactFlow,
   useNodesInitialized,
@@ -14,6 +15,7 @@ import {
   type Node,
   type OnBeforeDelete,
   type OnEdgesChange,
+  type OnNodesChange,
   type ReactFlowInstance,
 } from '@xyflow/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -27,9 +29,11 @@ import {
   type Graph,
   type XY,
 } from '../core/model'
+import { frameBoxes, frameGroup, frameId, routeFrameChanges, type Box } from '../frames'
 import { HighlightContext, useGraph } from '../graph-context'
 import { handlePort, inHandle, outHandle, UNPLACED } from '../handles'
 import { clearWires, layoutGraph, tidyLayout, type LayoutEdge, type LayoutNode, type LayoutPort } from '../layout'
+import { GroupFrame } from './GroupFrame'
 import { PortNode } from './PortNode'
 import { DragWire, WireEdge, type WireEdgeType } from './WireEdge'
 
@@ -43,7 +47,9 @@ const MAX_ZOOM = 2
 /** Wait this long after the last change to the ports before laying out again, so typing does not make nodes jump. */
 const LAYOUT_DELAY_MS = 250
 
-const nodeTypes = { port: PortNode }
+const nodeTypes = { port: PortNode, frame: GroupFrame }
+/** A frame is a canvas node too, but not one of the diagram. */
+const isFrame = (node: Node) => frameGroup(node.id) !== null
 const edgeTypes = { wire: WireEdge }
 
 interface CanvasProps {
@@ -58,8 +64,10 @@ interface CanvasProps {
 export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }: CanvasProps) {
   const { graph, focusType, setFocusType, connect, remove } = useGraph()
   const flow = useReactFlow()
+  // The nodes of the diagram. The frames of its groups are worked out from them, further down.
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
   const [selectedWires, setSelectedWires] = useState<ReadonlySet<string>>(new Set())
+  const [selectedGroups, setSelectedGroups] = useState<ReadonlySet<string>>(new Set())
   const legend = useRef<HTMLDivElement>(null)
 
   /** Brings the whole diagram into view, clear of the hint bar and the legend. */
@@ -73,6 +81,7 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
   if (synced !== graph) {
     setSynced(graph)
     setNodes((current) => reconcile(current, graph, synced))
+    setSelectedGroups((current) => keptGroups(current, graph, synced))
   }
 
   const wires = useMemo(() => deriveWires(graph), [graph])
@@ -115,6 +124,63 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
     })
   }, [wires, graph, focusType, highlight, selectedWires, unplacedKey, readOnly])
 
+  // --- groups -------------------------------------------------------------------
+  // A group shows as a frame around its nodes: a canvas node that is not kept
+  // anywhere, but follows from where its nodes are. Moving it moves them.
+
+  const frames = useMemo(() => {
+    const boxes = new Map<string, Box>()
+    for (const node of nodes) {
+      const { width, height } = node.measured ?? {}
+      if (node.className !== UNPLACED && width && height) boxes.set(node.id, { ...node.position, width, height })
+    }
+    return frameBoxes(boxes, graph.groups)
+  }, [nodes, graph.groups])
+
+  const shown = useMemo<Node[]>(() => {
+    const frameNodes = [...frames].map(([group, box]): Node => {
+      const selected = selectedGroups.has(group)
+      const size = { width: box.width, height: box.height }
+      return {
+        id: frameId(group),
+        type: 'frame',
+        position: { x: box.x, y: box.y },
+        // The size is handed over as measured and there are no handles to look for, so the
+        // canvas takes the frame as it is. Its element stays empty-sized (the frame is drawn
+        // from `data`): were it to grow and shrink with every move of a node, the canvas
+        // would measure it each time, in the middle of the drag.
+        measured: size,
+        handles: [],
+        data: size,
+        selected,
+        dragHandle: '.gframe__title',
+        connectable: false,
+        // Behind the nodes and the wires, also while selected, which lifts a node by 1000.
+        zIndex: selected ? -1001 : -1,
+      }
+    })
+    return [...frameNodes, ...nodes]
+  }, [frames, selectedGroups, nodes])
+
+  const onShownChange = useCallback<OnNodesChange<Node>>(
+    (changes) => {
+      const positions = new Map(nodes.map((node) => [node.id, node.position]))
+      const routed = routeFrameChanges(changes.toArray(), frames, graph.groups, positions)
+      if (routed.nodes.length > 0) onNodesChange(new NodeChangeset(routed.nodes))
+      if (routed.selected.size > 0) {
+        setSelectedGroups((current) => {
+          const next = new Set(current)
+          for (const [group, selected] of routed.selected) {
+            if (selected) next.add(group)
+            else next.delete(group)
+          }
+          return next
+        })
+      }
+    },
+    [nodes, frames, graph.groups, onNodesChange],
+  )
+
   const onEdgesChange = useCallback<OnEdgesChange<WireEdgeType>>(
     (changes) => {
       const selection = changes.getByType('select')
@@ -137,8 +203,10 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
   const onBeforeDelete = useCallback<OnBeforeDelete<Node, WireEdgeType>>(
     ({ nodes: doomed, edges: cut }) => {
       const inputs = cut.flatMap((edge) => (edge.data?.wire.kind === 'confirmed' ? [edge.data.wire.to] : []))
+      // Deleting a frame dissolves the group; its nodes stay unless they are selected too.
+      const groups = doomed.flatMap((node) => frameGroup(node.id) ?? [])
       if (!readOnly && doomed.length + inputs.length > 0) {
-        remove({ nodes: doomed.map((node) => node.id), inputs })
+        remove({ nodes: doomed.filter((node) => !isFrame(node)).map((node) => node.id), inputs, groups })
       }
       return Promise.resolve(false)
     },
@@ -199,7 +267,7 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
     const timer = window.setTimeout(
       () => {
         eager.current = false
-        const current = flow.getNodes()
+        const current = flow.getNodes().filter((node) => !isFrame(node))
         const unplaced = current.filter((node) => node.className === UNPLACED).map((node) => node.id)
         const full = !pinned && autoSignature.current !== signature
         if (!full && unplaced.length === 0) return
@@ -214,14 +282,14 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
             }),
           )
         const wires = toLayoutEdges(graph, sizes)
-        layoutGraph(sizes, wires).then(
+        layoutGraph(sizes, wires, graph.groups).then(
           (computed) => {
             if (run !== layoutRun.current) return
             if (full) autoSignature.current = signature
             place(
               full
-                ? tidyLayout(sizes, wires, computed)
-                : placeNewNodes(computed, new Set(unplaced), current, sizes, wires),
+                ? tidyLayout(sizes, wires, computed, graph.groups)
+                : placeNewNodes(computed, new Set(unplaced), current, sizes, wires, graph.groups),
             )
             if (full) {
               window.requestAnimationFrame(fitDiagram)
@@ -231,7 +299,7 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
             // Never leave nodes invisible: put the unplaced ones somewhere sensible.
             console.error('Automatic layout failed', error)
             if (run === layoutRun.current) {
-              place(placeNewNodes(new Map(), new Set(unplaced), current, sizes, wires))
+              place(placeNewNodes(new Map(), new Set(unplaced), current, sizes, wires, graph.groups))
             }
           },
         )
@@ -249,8 +317,8 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
   }, [pinned, onClearLayout])
 
   // --- saving positions ---------------------------------------------------------
-  // Dragging any node saves the position of every node, so the diagram stays
-  // exactly as it looks from then on.
+  // Dragging any node, or the frame of a group, saves the position of every
+  // node, so the diagram stays exactly as it looks from then on.
 
   const dragStart = useRef(new Map<string, XY>())
   const rememberStart = useCallback((dragged: Node[]) => {
@@ -264,14 +332,9 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
         return !start || start.x !== node.position.x || start.y !== node.position.y
       })
       if (!moved) return
-      const positions = new Map<string, XY>()
-      for (const node of flow.getNodes()) {
-        if (node.className !== UNPLACED) positions.set(node.id, node.position)
-      }
-      for (const node of dragged) positions.set(node.id, node.position)
-      onSavePositions(positions)
+      onSavePositions(positionsAfterDrag(flow.getNodes(), dragged, graph.groups))
     },
-    [flow, readOnly, onSavePositions],
+    [flow, readOnly, graph.groups, onSavePositions],
   )
 
   return (
@@ -279,11 +342,11 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
       <ReactFlow
         className="canvas"
         forceColorMode="dark"
-        nodes={nodes}
+        nodes={shown}
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
-        onNodesChange={onNodesChange}
+        onNodesChange={onShownChange}
         onEdgesChange={onEdgesChange}
         onEdgeClick={onEdgeClick}
         onConnect={onConnect}
@@ -315,7 +378,12 @@ export function Canvas({ readOnly, showLegend, onSavePositions, onClearLayout }:
             </svg>
           </ControlButton>
         </Controls>
-        <MiniMap pannable zoomable nodeBorderRadius={4} />
+        <MiniMap
+          pannable
+          zoomable
+          nodeBorderRadius={4}
+          nodeClassName={(node) => (node.type === 'frame' ? 'minimap-frame' : '')}
+        />
 
         {showLegend && graph.types.size > 0 && (
           <Panel ref={legend} position="top-left" className="legend">
@@ -433,6 +501,60 @@ function reconcile(current: Node[], graph: Graph, previous: Graph | null): Node[
   })
 }
 
+/** The groups that are still selected in a new graph. A group that was only renamed stays selected. */
+function keptGroups(selected: ReadonlySet<string>, graph: Graph, previous: Graph | null): ReadonlySet<string> {
+  if (selected.size === 0) return selected
+  const gone = [...(previous?.groups.keys() ?? [])].filter((group) => !graph.groups.has(group))
+  const added = [...graph.groups.keys()].filter((group) => !previous?.groups.has(group))
+  const [from] = gone
+  const [to] = added
+  const renamed =
+    gone.length === 1 &&
+    added.length === 1 &&
+    from !== undefined &&
+    to !== undefined &&
+    JSON.stringify(previous?.groups.get(from)) === JSON.stringify(graph.groups.get(to))
+  const kept = new Set<string>()
+  for (const group of selected) {
+    if (graph.groups.has(group)) kept.add(group)
+    else if (renamed && group === from) kept.add(to)
+  }
+  return kept
+}
+
+/**
+ * Where every node is once a drag has ended. The canvas reports the dragged
+ * ones; of a dragged frame, the nodes are where it took them.
+ */
+function positionsAfterDrag(all: Node[], dragged: Node[], groups: Graph['groups']): Map<string, XY> {
+  const positions = new Map<string, XY>()
+  const boxes = new Map<string, Box>()
+  for (const node of all) {
+    if (isFrame(node) || node.className === UNPLACED) continue
+    positions.set(node.id, node.position)
+    const { width, height } = node.measured ?? {}
+    if (width && height) boxes.set(node.id, { ...node.position, width, height })
+  }
+  const own = new Set(dragged.filter((node) => !isFrame(node)).map((node) => node.id))
+  // The frames as they follow from the positions above, which may be one step behind the drag.
+  const frames = frameBoxes(boxes, groups)
+  for (const node of dragged) {
+    const group = frameGroup(node.id)
+    const frame = group === null ? undefined : frames.get(group)
+    if (group === null) {
+      positions.set(node.id, node.position)
+    } else if (frame) {
+      for (const member of groups.get(group) ?? []) {
+        const at = positions.get(member)
+        if (at && !own.has(member)) {
+          positions.set(member, { x: at.x + node.position.x - frame.x, y: at.y + node.position.y - frame.y })
+        }
+      }
+    }
+  }
+  return positions
+}
+
 /** The one node that has another name than in `previous` and is otherwise the same, if that is all that changed among the nodes. */
 function renamedNode(previous: Graph | null, graph: Graph): { from: string; to: string } | null {
   if (!previous || previous.nodes.size !== graph.nodes.size) return null
@@ -480,6 +602,8 @@ function toLayoutEdges(graph: Graph, sizes: LayoutNode[]): LayoutEdge[] {
  * Positions for nodes that are new in a diagram whose other nodes are already
  * placed: where the automatic layout would put them, shifted into the frame of
  * the existing nodes, moved down until they overlap nothing, then off the wires.
+ * A new node of a group goes by the nodes of that group that are placed, so
+ * that it lands with them.
  */
 function placeNewNodes(
   computed: Map<string, XY>,
@@ -487,18 +611,28 @@ function placeNewNodes(
   current: Node[],
   sizes: LayoutNode[],
   wires: LayoutEdge[],
+  groups: Graph['groups'],
 ): Map<string, XY> {
   const GAP = 24
   const size = new Map(sizes.map((node) => [node.id, node]))
   const placed = current.filter((node) => !unplaced.has(node.id))
 
-  // Offset between the computed layout and where the placed nodes actually are.
-  let dx = 0
-  let dy = 0
-  if (placed.length > 0) {
+  // Offset between the computed layout and where the given placed nodes actually are.
+  const offsetTo = (anchors: Node[]) => {
+    if (anchors.length === 0) return { dx: 0, dy: 0 }
     const min = (values: number[]) => Math.min(...values)
-    dx = min(placed.map((n) => n.position.x)) - min(placed.map((n) => computed.get(n.id)?.x ?? 0))
-    dy = min(placed.map((n) => n.position.y)) - min(placed.map((n) => computed.get(n.id)?.y ?? 0))
+    return {
+      dx: min(anchors.map((n) => n.position.x)) - min(anchors.map((n) => computed.get(n.id)?.x ?? 0)),
+      dy: min(anchors.map((n) => n.position.y)) - min(anchors.map((n) => computed.get(n.id)?.y ?? 0)),
+    }
+  }
+  const overall = offsetTo(placed)
+  const groupOf = new Map<string, readonly string[]>()
+  for (const members of groups.values()) for (const member of members) groupOf.set(member, members)
+  const offsetFor = (id: string) => {
+    const members = groupOf.get(id)
+    const anchors = members ? placed.filter((node) => members.includes(node.id)) : []
+    return anchors.length > 0 ? offsetTo(anchors) : overall
   }
 
   const occupied = placed.map((node) => ({
@@ -510,6 +644,7 @@ function placeNewNodes(
   const targets = new Map<string, XY>()
   for (const id of unplaced) {
     const at = computed.get(id) ?? { x: 0, y: 0 }
+    const { dx, dy } = offsetFor(id)
     const box = {
       x: Math.round(at.x + dx),
       y: Math.round(at.y + dy),

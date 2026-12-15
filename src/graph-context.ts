@@ -19,6 +19,10 @@ export interface GraphContextValue {
   renameNode: (from: string, to: string) => void
   /** Renames an input (`requires`) or output (`produces`) of a node in the spec, with its wires. */
   renamePort: (port: PortRef, side: PortSide, to: string) => void
+  /** Dissolves a group in the spec. Its nodes stay where they are. */
+  ungroup: (group: string) => void
+  /** Renames a group in the spec, with its position. */
+  renameGroup: (from: string, to: string) => void
 }
 
 export const GraphContext = createContext<GraphContextValue | null>(null)

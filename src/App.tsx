@@ -16,6 +16,7 @@ import {
   type Selection,
 } from './core/edit'
 import { formatSpec } from './core/format'
+import { renameGroup as renameGroupIn, ungroup as ungroupIn } from './core/group-edit'
 import { findPort, type PortRef, type WireRef, type XY } from './core/model'
 import type { Diagnostic } from './core/parse'
 import { exportImage, type ImageFormat } from './export/export'
@@ -61,6 +62,7 @@ export function App() {
     (from: string, to: string) => {
       if (to.includes('.')) showNotice('A node name cannot contain a dot.')
       else if (state.graph.nodes.has(to)) showNotice(`There is already a node named "${to}".`)
+      else if (state.graph.groups.has(to)) showNotice(`"${to}" is the name of a group.`)
       else edit((text) => renameNodeIn(text, from, to))
     },
     [edit, showNotice, state.graph],
@@ -70,6 +72,15 @@ export function App() {
       if (findPort(state.graph, { node: port.node, port: to }, side)) {
         showNotice(`"${port.node}" already has an ${side === 'requires' ? 'input' : 'output'} named "${to}".`)
       } else edit((text) => renamePortIn(text, port, side, to))
+    },
+    [edit, showNotice, state.graph],
+  )
+  const ungroup = useCallback((group: string) => edit((text) => ungroupIn(text, group)), [edit])
+  const renameGroup = useCallback(
+    (from: string, to: string) => {
+      if (state.graph.groups.has(to)) showNotice(`There is already a group named "${to}".`)
+      else if (state.graph.nodes.has(to)) showNotice(`"${to}" is the name of a node.`)
+      else edit((text) => renameGroupIn(text, from, to))
     },
     [edit, showNotice, state.graph],
   )
@@ -94,8 +105,10 @@ export function App() {
       readOnly: !state.valid,
       renameNode,
       renamePort,
+      ungroup,
+      renameGroup,
     }),
-    [state.graph, state.valid, focusType, connect, disconnect, remove, renameNode, renamePort],
+    [state.graph, state.valid, focusType, connect, disconnect, remove, renameNode, renamePort, ungroup, renameGroup],
   )
 
   const openDiagnostic = useCallback(

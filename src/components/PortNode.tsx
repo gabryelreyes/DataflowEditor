@@ -5,11 +5,12 @@ import {
   useUpdateNodeInternals,
   type NodeProps,
 } from '@xyflow/react'
-import { useContext, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useContext, useEffect, type CSSProperties } from 'react'
 import { FALLBACK_COLOR } from '../core/colors'
 import { candidatesFor, findPort, inputKey, wiredInputs, type Graph, type Port } from '../core/model'
 import { HighlightContext, useGraph } from '../graph-context'
 import { handlePort, inHandle, outHandle } from '../handles'
+import { EditableName } from './EditableName'
 
 /** The port a wire is being dragged from. */
 interface DragOrigin {
@@ -35,70 +36,6 @@ function dragClass(
 
 const portStyle = (graph: Graph, type: string) =>
   ({ '--port-color': graph.types.get(type)?.color ?? FALLBACK_COLOR }) as CSSProperties
-
-/**
- * A name that becomes a text field on double-click. Enter, or leaving the
- * field, renames; Esc leaves the name as it was.
- */
-function EditableName({
-  className,
-  value,
-  onRename,
-}: {
-  className: string
-  value: string
-  /** Called with a name that is not empty and differs from `value`. Left out when the name cannot be changed. */
-  onRename?: (name: string) => void
-}) {
-  const [draft, setDraft] = useState<string | null>(null)
-  // Removing the field can make it report that it lost the focus; the name is settled only once.
-  const settled = useRef(false)
-
-  if (draft === null || !onRename) {
-    return (
-      <span
-        className={className}
-        title={onRename ? 'Double-click to rename' : undefined}
-        onDoubleClick={
-          onRename &&
-          (() => {
-            settled.current = false
-            setDraft(value)
-          })
-        }
-      >
-        {value}
-      </span>
-    )
-  }
-
-  const settle = (keep: boolean) => {
-    if (settled.current) return
-    settled.current = true
-    const name = draft.trim()
-    setDraft(null)
-    if (keep && name !== '' && name !== value) onRename(name)
-  }
-  return (
-    <input
-      className={`${className} rename nodrag nopan`}
-      aria-label={`New name for ${value}`}
-      autoFocus
-      spellCheck={false}
-      size={Math.max(draft.length, 1)}
-      value={draft}
-      onChange={(event) => setDraft(event.target.value)}
-      onFocus={(event) => event.target.select()}
-      onBlur={() => settle(true)}
-      onKeyDown={(event) => {
-        // Keys typed into the name are not for the canvas.
-        event.stopPropagation()
-        if (event.key === 'Enter') settle(true)
-        else if (event.key === 'Escape') settle(false)
-      }}
-    />
-  )
-}
 
 /** The name of a port, and its type next to it when the two differ. */
 function PortLabel({ port, onRename }: { port: Port; onRename?: (name: string) => void }) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deriveWires, highlightFor, inputKey, refText, wiredInputs } from './model'
+import { deriveWires, highlightFor, inputKey, layoutSignature, refText, wiredInputs } from './model'
 import { parseSpec } from './parse'
 
 const SPEC = `nodes:
@@ -64,5 +64,20 @@ describe('highlightFor', () => {
   it('joins the wires of several selected nodes', () => {
     const highlight = highlightFor(wires, new Set(['cam', 'logger']))!
     expect([...highlight.wires].sort()).toEqual(['confirmed|cam.left|fusion.img', 'confirmed|fusion.pose|logger.pose'])
+  })
+})
+
+describe('layoutSignature', () => {
+  it('changes with the groups', () => {
+    const grouped = parseSpec(`${SPEC}groups:\n  g: [cam]\n`).graph!
+    expect(layoutSignature(grouped)).not.toBe(layoutSignature(graph))
+    const other = parseSpec(`${SPEC}groups:\n  g: [cam, odo]\n`).graph!
+    expect(layoutSignature(other)).not.toBe(layoutSignature(grouped))
+  })
+
+  it('stays the same when a group is only renamed', () => {
+    const grouped = parseSpec(`${SPEC}groups:\n  g: [cam]\n`).graph!
+    const renamed = parseSpec(`${SPEC}groups:\n  h: [cam]\n`).graph!
+    expect(layoutSignature(renamed)).toBe(layoutSignature(grouped))
   })
 })

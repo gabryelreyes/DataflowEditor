@@ -180,7 +180,10 @@ export function possibleWires(graph: Graph): WireRef[] {
   return wires
 }
 
-/** Changes only when nodes or their ports change, i.e. when a new layout is warranted. */
+/** Changes only when nodes, their ports, or who is grouped with whom change, i.e. when a new layout is warranted. */
 export function layoutSignature(graph: Graph): string {
-  return JSON.stringify([...graph.nodes].map(([name, def]) => [name, def.requires, def.produces]))
+  return JSON.stringify([
+    [...graph.nodes].map(([name, def]) => [name, def.requires, def.produces]),
+    [...graph.groups.values()],
+  ])
 }

@@ -867,6 +867,69 @@ button {
   color: var(--danger);
 }
 
+/* ---------- groups ---------- */
+
+/* Only the title of a frame takes the pointer: what is inside is reached through it. */
+.canvas .react-flow__node-frame {
+  pointer-events: none !important;
+}
+
+.gframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.028);
+  transition:
+    border-color 0.12s,
+    box-shadow 0.12s;
+}
+
+.gframe.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.gframe__title {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 10px 10px 0 0;
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  cursor: grab;
+  pointer-events: all;
+}
+
+.gframe__title:hover,
+.gframe.is-selected .gframe__title {
+  color: var(--text);
+}
+
+.gframe__name {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+/* Sits just above the selected frame, like the one of a selected node. */
+.gframe__action {
+  bottom: calc(100% + 9px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* In the overview a frame is an outline, so that its nodes show inside it. */
+.canvas .react-flow__minimap-node.minimap-frame {
+  fill: none;
+  stroke: #6b7385;
+  stroke-width: 3;
+}
+
 /* ---------- canvas panels ---------- */
 
 .banner {
